@@ -497,6 +497,56 @@
       border-color: var(--primary-light);
     }
 
+    /* Matriz Validación Sabana MTO */
+    #vsm-matriz-table th, #vsm-matriz-table td {
+      border-bottom: 1px solid var(--border);
+      border-left: 1px solid var(--border);
+      white-space: nowrap;
+      padding: 8px 10px;
+    }
+    #vsm-matriz-table thead th {
+      background: var(--surface);
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      text-align: center;
+      font-size: 11px;
+    }
+    #vsm-matriz-table .vsm-ref-head {
+      position: sticky;
+      left: 0;
+      top: 0;
+      z-index: 3;
+      text-align: left;
+      min-width: 220px;
+    }
+    #vsm-matriz-table .vsm-ref-cell {
+      position: sticky;
+      left: 0;
+      background: white;
+      z-index: 1;
+      font-size: 11px;
+      min-width: 220px;
+    }
+    #vsm-matriz-table .vsm-cell {
+      text-align: center;
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--text-main);
+    }
+    #vsm-matriz-table .vsm-cell:hover {
+      background: rgba(14, 165, 233, 0.08);
+    }
+    #vsm-matriz-table .vsm-cell.vsm-excluida {
+      color: #ef4444;
+      text-decoration: line-through;
+      background: rgba(239, 68, 68, 0.07);
+    }
+    #vsm-matriz-table .vsm-empty {
+      text-align: center;
+      color: #cbd5e1;
+    }
+
     .drop-zone i {
       font-size: 48px;
       color: var(--primary);
@@ -976,6 +1026,11 @@
             <i data-lucide="database"></i>
             Consolidado Sabana MTO
           </button>
+          <button type="button" class="nav-item" data-target="module-validacion-sabana-mto"
+            onclick="switchModule('module-validacion-sabana-mto', this)">
+            <i data-lucide="grid-3x3"></i>
+            Validación Sabana MTO
+          </button>
           <button type="button" class="nav-item" data-target="module-generador-solicitud"
             onclick="switchModule('module-generador-solicitud', this)">
             <i data-lucide="file-plus-2"></i>
@@ -1440,6 +1495,81 @@
           </div>
         </section>
 
+        <section id="module-validacion-sabana-mto" class="module-panel">
+          <div class="card stagger-1">
+            <div class="card-step">01</div>
+            <div class="card-header">
+              <div class="icon-box" style="background: linear-gradient(135deg, var(--primary), var(--secondary))">
+                <i data-lucide="grid-3x3"></i>
+              </div>
+              <div class="card-title">Validación Sabana MTO</div>
+            </div>
+
+            <div style="background: rgba(14, 165, 233, 0.03); border: 1px solid rgba(14, 165, 233, 0.1); padding: 16px; border-radius: var(--radius-md); margin-bottom: 24px;">
+              <p style="color:var(--text-main); font-size: 14px; margin-bottom: 8px; font-weight: 600;">
+                <i data-lucide="info" style="width:16px; display:inline; vertical-align:text-bottom; color:var(--primary); margin-right:4px;"></i>
+                Revisión manual por Segmentación (SEG)
+              </p>
+              <p style="color:var(--text-muted); font-size: 13px; line-height: 1.5;">
+                Carga el Excel que genera <strong>Consolidado Sabana MTO</strong> (hoja BD). Se organiza como una
+                matriz <strong>Referencia × Tienda = Unidades</strong>, agrupada por Segmentación (SEG). Haz clic en
+                una celda para marcarla como "no va a esa tienda"; al exportar se genera el archivo final ya ajustado,
+                con la misma estructura de la hoja BD original.
+              </p>
+            </div>
+
+            <div class="drop-zone" id="dz-validacion-sabana"
+              onclick="document.getElementById('input-validacion-sabana').click()" style="margin-bottom: 20px;">
+              <input type="file" id="input-validacion-sabana" hidden onchange="updateValidacionSabanaLabel(this)" />
+              <i data-lucide="file-spreadsheet"></i>
+              <h4 id="label-validacion-sabana">Seleccionar Excel de Sabana MTO</h4>
+              <p style="font-size:11px; margin-top:4px;">El archivo generado por "Consolidado Sabana MTO" (hoja BD).</p>
+            </div>
+
+            <button class="btn btn-primary" id="btn-cargar-validacion-sabana" onclick="cargarValidacionSabanaMTO()"
+              style="width: 100%; height: 56px; margin-bottom: 20px;" disabled>
+              <div class="loader" id="loader-validacion-sabana"></div>
+              <div id="text-validacion-sabana">Cargar para Validación</div>
+            </button>
+
+            <div id="validacion-sabana-status" style="margin-bottom: 20px;"></div>
+
+            <div id="validacion-sabana-results" style="display:none;">
+              <div style="display:flex; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+                <div class="stat-card-relief" style="min-width:160px;">
+                  <div class="stat-label">Segmentaciones</div>
+                  <div id="vsm-kpi-segs" class="stat-value">0</div>
+                </div>
+                <div class="stat-card-relief" style="min-width:160px;">
+                  <div class="stat-label">Celdas excluidas</div>
+                  <div id="vsm-kpi-excluidas" class="stat-value">0</div>
+                </div>
+              </div>
+
+              <div id="vsm-seg-tabs" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px;"></div>
+
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:12px;">
+                <p style="font-size:12px; color:var(--text-muted); margin:0;">
+                  Clic en una celda con unidades para excluirla (se tacha en rojo). Clic de nuevo para restaurarla.
+                  <strong>—</strong> significa que esa referencia no va a esa tienda en el archivo original.
+                </p>
+                <button class="btn btn-primary" id="btn-exportar-validacion-sabana"
+                  onclick="exportarValidacionSabanaMTO()" style="font-size:13px; padding:10px 18px; white-space:nowrap;">
+                  <i data-lucide="download" style="width:16px"></i>
+                  Exportar resultado final
+                </button>
+              </div>
+
+              <div style="border: 1px solid var(--border); border-radius: 8px; overflow: auto; background: white; max-height: 560px;">
+                <table style="border-collapse: collapse; font-size: 12px;" id="vsm-matriz-table">
+                  <thead></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <section id="module-generador-solicitud" class="module-panel">
           <div class="card stagger-1">
             <div class="card-step">01</div>
@@ -1598,11 +1728,93 @@
             </div>
 
             <div class="drop-zone" id="dz-outlet" onclick="document.getElementById('input-outlet').click()"
-              style="margin-bottom: 32px;">
+              style="margin-bottom: 20px;">
               <input type="file" id="input-outlet" hidden onchange="updateOutletLabel(this)" />
               <i data-lucide="file-spreadsheet"></i>
               <h4 id="label-outlet">Seleccionar TC INVENTARIO</h4>
               <p style="font-size:11px; margin-top:4px;">Requerido. Debe contener las hojas 'Cargue' y 'Requerido'.</p>
+            </div>
+
+            <div style="margin-bottom: 32px;">
+              <p style="color:var(--text-main); font-size: 13px; margin-bottom: 4px; font-weight: 600;">
+                Selección manual de género (opcional)
+              </p>
+              <p style="color:var(--text-muted); font-size: 11px; margin-bottom: 10px; line-height: 1.4;">
+                Si no marcas ninguno, se usa la matriz de segmentación automática por tienda (GENERO_TIENDA).
+                Si marcas uno o más, solo esos géneros se cargan/despachan en este cruce, sin importar el
+                género habilitado en cada tienda — como un pedido manual.
+              </p>
+              <div class="checkbox-group-container" id="outlet-generos-container">
+                <label class="filter-option"><input type="checkbox" class="custom-cb outlet-genero-cb" value="MUJER"> Mujer</label>
+                <label class="filter-option"><input type="checkbox" class="custom-cb outlet-genero-cb" value="HOMBRE"> Hombre</label>
+                <label class="filter-option"><input type="checkbox" class="custom-cb outlet-genero-cb" value="NIÑA"> Niña</label>
+                <label class="filter-option"><input type="checkbox" class="custom-cb outlet-genero-cb" value="NIÑO"> Niño</label>
+                <label class="filter-option"><input type="checkbox" class="custom-cb outlet-genero-cb" value="CAMINADOR NIÑA"> Caminador Niña</label>
+                <label class="filter-option"><input type="checkbox" class="custom-cb outlet-genero-cb" value="CAMINADOR NIÑO"> Caminador Niño</label>
+                <label class="filter-option"><input type="checkbox" class="custom-cb outlet-genero-cb" value="BEBE NIÑA"> Bebé Niña</label>
+                <label class="filter-option"><input type="checkbox" class="custom-cb outlet-genero-cb" value="BEBE NIÑO"> Bebé Niño</label>
+                <label class="filter-option"><input type="checkbox" class="custom-cb outlet-genero-cb" value="JUNIOR NIÑA"> Junior Niña</label>
+                <label class="filter-option"><input type="checkbox" class="custom-cb outlet-genero-cb" value="JUNIOR NIÑO"> Junior Niño</label>
+              </div>
+            </div>
+
+            <div style="margin-bottom: 32px;">
+              <p style="color:var(--text-main); font-size: 13px; margin-bottom: 4px; font-weight: 600;">
+                Cuota forzada por tipo de prenda (opcional)
+              </p>
+              <p style="color:var(--text-muted); font-size: 11px; margin-bottom: 10px; line-height: 1.4;">
+                Fuerza que una tienda reciba un % de su presupuesto (SABANA) en un tipo de prenda
+                específico (ej. PIJAMA), aunque el cálculo automático de Necesidad/Requerido no lo
+                haya generado. La cuota se reparte entre las referencias/colores disponibles en bodega.
+              </p>
+              <div id="outlet-forzados-rows" style="display:flex; flex-direction:column; gap:8px; margin-bottom:10px;"></div>
+              <button type="button" class="btn btn-outline" onclick="agregarFilaForzado()" style="font-size:12px; padding:6px 12px;">
+                <i data-lucide="plus" style="width:14px; display:inline; vertical-align:text-bottom;"></i> Agregar fila
+              </button>
+            </div>
+
+            <div style="margin-bottom: 32px;">
+              <p style="color:var(--text-main); font-size: 13px; margin-bottom: 4px; font-weight: 600;">
+                Reparto de SABANA entre géneros en tiendas mixtas (opcional)
+              </p>
+              <p style="color:var(--text-muted); font-size: 11px; margin-bottom: 10px; line-height: 1.4;">
+                Las tiendas con más de un género habilitado (ej. Outlets MIC que reciben Bebé Niño/Niña,
+                Caminador Niño/Niña y Niña/Niño) reparten su presupuesto (SABANA) en partes iguales entre
+                esos géneros automáticamente, para que uno no se lleve todo. Aquí puedes priorizar el %
+                de un género puntual en una tienda; el resto de géneros de esa tienda se reparte
+                equitativamente lo que quede.
+              </p>
+              <div id="outlet-reparto-rows" style="display:flex; flex-direction:column; gap:8px; margin-bottom:10px;"></div>
+              <button type="button" class="btn btn-outline" onclick="agregarFilaReparto()" style="font-size:12px; padding:6px 12px;">
+                <i data-lucide="plus" style="width:14px; display:inline; vertical-align:text-bottom;"></i> Agregar fila
+              </button>
+            </div>
+
+            <div style="margin-bottom: 32px;">
+              <p style="color:var(--text-main); font-size: 13px; margin-bottom: 4px; font-weight: 600;">
+                Tope de concentración por SKU
+              </p>
+              <p style="color:var(--text-muted); font-size: 11px; margin-bottom: 10px; line-height: 1.4;">
+                Ninguna tienda recibirá más de esta cantidad de unidades de una misma referencia+talla+color
+                en esta corrida. Solo actúa cuando el cálculo natural superaría el tope — el remanente queda
+                disponible en bodega para otra tienda elegible de esa misma talla. Déjalo vacío o en 0 para desactivarlo.
+              </p>
+              <input type="number" id="outlet-tope-concentracion" value="100" min="0" placeholder="100"
+                style="width:140px; padding:8px 10px; border:1px solid var(--border); border-radius:6px; font-size:13px;">
+            </div>
+
+            <div style="margin-bottom: 32px;">
+              <p style="color:var(--text-main); font-size: 13px; margin-bottom: 4px; font-weight: 600;">
+                Columna "SabanaFinal Ajustada"
+              </p>
+              <p style="color:var(--text-muted); font-size: 11px; margin-bottom: 10px; line-height: 1.4;">
+                Agrega una columna adicional en el Excel (no reemplaza a <code>SabanaFinal</code>) topada a este
+                valor: si <code>SabanaFinal</code> es menor, queda igual; si es mayor, se recorta. Como
+                <code>SabanaFinal</code> nunca supera a <code>NECESIDAD</code>, esta columna también queda
+                siempre dentro de ese límite. Déjalo vacío o en 0 para omitir la columna.
+              </p>
+              <input type="number" id="outlet-tope-sabana-ajustada" value="40" min="0" placeholder="40"
+                style="width:140px; padding:8px 10px; border:1px solid var(--border); border-radius:6px; font-size:13px;">
             </div>
 
             <button class="btn btn-primary" id="btn-outlet" onclick="generarSabanaOutlet()"
@@ -1612,6 +1824,7 @@
             </button>
 
             <div id="outlet-status" style="margin-top: 20px;"></div>
+            <div id="outlet-exclusiones-alert" style="margin-top: 16px;"></div>
 
             <!-- Sección de Fuentes de Datos -->
             <div style="margin-top: 40px; padding-top: 24px; border-top: 1px dotted var(--border);">
@@ -2812,7 +3025,7 @@
                   </div>
 
                   <div style="background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 20px; padding: 18px;">
-                    <div style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.14em; color: rgba(248,250,252,0.65); margin-bottom: 14px;">Por Grupo</div>
+                    <div style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.14em; color: rgba(248,250,252,0.65); margin-bottom: 14px;">Por Grupo · Referencias / Suma Mínimo</div>
                     <div id="referencias-matriculadas-grupo" style="display: grid; gap: 16px; font-size: 13px; color: #f8fafc;"></div>
                   </div>
 
@@ -4433,6 +4646,197 @@
       }
     }
 
+    /* ── Validación Sabana MTO Logic ── */
+    let vsmToken = null;
+    let vsmSegmentos = [];
+    let vsmSegActivo = null;
+    let vsmExclusiones = new Set(); // claves "REFERENCIA||COID"
+
+    function updateValidacionSabanaLabel(input) {
+      const file = input.files[0];
+      if (file) {
+        document.getElementById('label-validacion-sabana').textContent = '📄 ' + file.name;
+        document.getElementById('dz-validacion-sabana').classList.add('has-file');
+        document.getElementById('btn-cargar-validacion-sabana').disabled = false;
+      } else {
+        document.getElementById('btn-cargar-validacion-sabana').disabled = true;
+      }
+    }
+
+    async function cargarValidacionSabanaMTO() {
+      const file = document.getElementById('input-validacion-sabana').files[0];
+      const btn = document.getElementById('btn-cargar-validacion-sabana');
+      const loader = document.getElementById('loader-validacion-sabana');
+      const text = document.getElementById('text-validacion-sabana');
+      const statusDiv = document.getElementById('validacion-sabana-status');
+
+      if (!file) return;
+
+      btn.disabled = true;
+      loader.style.display = 'block';
+      text.style.display = 'none';
+      statusDiv.innerHTML = '';
+      document.getElementById('validacion-sabana-results').style.display = 'none';
+
+      const formData = new FormData();
+      formData.append('archivo', file);
+
+      try {
+        const response = await fetch('/sabana-mto/validacion/cargar', {
+          method: 'POST',
+          body: formData
+        });
+
+        if (!response.ok) {
+          const message = await readErrorMessage(response);
+          throw new Error(message || 'Error desconocido');
+        }
+
+        const data = await response.json();
+        vsmToken = data.token;
+        vsmSegmentos = data.segmentos || [];
+        vsmExclusiones = new Set();
+        vsmSegActivo = vsmSegmentos.length ? vsmSegmentos[0].seg : null;
+
+        document.getElementById('vsm-kpi-segs').textContent = vsmSegmentos.length;
+        document.getElementById('vsm-kpi-excluidas').textContent = '0';
+
+        renderVsmTabs();
+        renderVsmMatriz();
+
+        document.getElementById('validacion-sabana-results').style.display = 'block';
+        statusDiv.innerHTML = `
+        <div class="status-msg success">
+          <i data-lucide="check-circle" style="width:24px"></i>
+          <div>
+            <strong>Archivo cargado</strong>
+            <p style="font-size:12px; margin-top:4px;">${vsmSegmentos.length} segmentación(es) encontradas. Selecciona una pestaña para revisarla.</p>
+          </div>
+        </div>
+      `;
+      } catch (err) {
+        statusDiv.innerHTML = `
+        <div class="status-msg error">
+          <i data-lucide="x-circle" style="width:24px"></i>
+          <div>
+            <strong>Error</strong>
+            <p style="font-size:12px">${err.message}</p>
+          </div>
+        </div>
+      `;
+      } finally {
+        btn.disabled = false;
+        loader.style.display = 'none';
+        text.style.display = 'block';
+        lucide.createIcons();
+      }
+    }
+
+    function renderVsmTabs() {
+      const container = document.getElementById('vsm-seg-tabs');
+      container.innerHTML = vsmSegmentos.map(s => {
+        const activo = s.seg === vsmSegActivo;
+        return `<button type="button" class="vsm-seg-tab" data-seg="${escapeHtml(s.seg)}"
+          style="padding:8px 14px; border-radius:20px; border:1px solid ${activo ? 'var(--primary)' : 'var(--border)'}; background:${activo ? 'var(--primary)' : 'white'}; color:${activo ? 'white' : 'var(--text-main)'}; font-size:12px; font-weight:600; cursor:pointer;">
+          ${escapeHtml(s.seg)} <span style="opacity:0.75;">(${Math.round(s.total_unidades)})</span>
+        </button>`;
+      }).join('');
+
+      container.querySelectorAll('.vsm-seg-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+          vsmSegActivo = btn.dataset.seg;
+          renderVsmTabs();
+          renderVsmMatriz();
+        });
+      });
+    }
+
+    function renderVsmMatriz() {
+      const seg = vsmSegmentos.find(s => s.seg === vsmSegActivo);
+      const table = document.getElementById('vsm-matriz-table');
+      const thead = table.querySelector('thead');
+      const tbody = table.querySelector('tbody');
+
+      if (!seg) {
+        thead.innerHTML = '';
+        tbody.innerHTML = '';
+        return;
+      }
+
+      let headHtml = '<tr><th class="vsm-ref-head">Referencia</th>';
+      seg.tiendas.forEach(t => {
+        headHtml += `<th title="${escapeHtml(t.TIENDA)} · ${escapeHtml(t.FORMATO)} · ${escapeHtml(t.CLIMA)}">${escapeHtml(t.COID)}</th>`;
+      });
+      headHtml += '</tr>';
+      thead.innerHTML = headHtml;
+
+      let bodyHtml = '';
+      seg.referencias.forEach(r => {
+        bodyHtml += `<tr><td class="vsm-ref-cell"><strong>${escapeHtml(r.REFERENCIA)}</strong><br>
+          <span style="color:var(--text-muted);">${escapeHtml(r.GENERO || '')} · ${escapeHtml(r.TIPO_DE_PRENDA || '')}</span></td>`;
+        seg.tiendas.forEach(t => {
+          const fila = seg.celdas[r.REFERENCIA];
+          const val = fila ? fila[t.COID] : undefined;
+          if (val === undefined) {
+            bodyHtml += `<td class="vsm-empty">—</td>`;
+          } else {
+            const key = r.REFERENCIA + '||' + t.COID;
+            const excluida = vsmExclusiones.has(key) ? ' vsm-excluida' : '';
+            bodyHtml += `<td class="vsm-cell${excluida}" data-referencia="${escapeHtml(r.REFERENCIA)}" data-coid="${escapeHtml(t.COID)}">${Math.round(val)}</td>`;
+          }
+        });
+        bodyHtml += '</tr>';
+      });
+      tbody.innerHTML = bodyHtml;
+
+      tbody.querySelectorAll('.vsm-cell').forEach(cell => {
+        cell.addEventListener('click', () => toggleVsmCelda(cell));
+      });
+    }
+
+    function toggleVsmCelda(cell) {
+      const key = cell.dataset.referencia + '||' + cell.dataset.coid;
+      if (vsmExclusiones.has(key)) {
+        vsmExclusiones.delete(key);
+        cell.classList.remove('vsm-excluida');
+      } else {
+        vsmExclusiones.add(key);
+        cell.classList.add('vsm-excluida');
+      }
+      document.getElementById('vsm-kpi-excluidas').textContent = vsmExclusiones.size;
+    }
+
+    async function exportarValidacionSabanaMTO() {
+      if (!vsmToken) return;
+      const btn = document.getElementById('btn-exportar-validacion-sabana');
+      btn.disabled = true;
+      try {
+        const exclusiones = Array.from(vsmExclusiones).map(key => {
+          const [referencia, coid] = key.split('||');
+          return { referencia, coid };
+        });
+
+        const response = await fetch('/sabana-mto/validacion/exportar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: vsmToken, exclusiones })
+        });
+
+        if (!response.ok) {
+          const message = await readErrorMessage(response);
+          throw new Error(message || 'Error desconocido');
+        }
+
+        const blob = await response.blob();
+        const fecha = new Date().toLocaleDateString('es-ES').replace(/\//g, '-');
+        saveAs(blob, `Sabana_MTO_Validado_${fecha}.xlsx`);
+      } catch (err) {
+        alert('Error exportando: ' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     /* ── Solicitud de Unidades Logic ── */
     function updateGeneradorSolicitudLabel(input) {
       const file = input.files[0];
@@ -4953,6 +5357,10 @@
           titleTxt = "Consolidación Sabana MTO";
           descTxt = "Proceso automático de generación de la Sabana MTO unificando Portafolio y SQL.";
           break;
+        case 'module-validacion-sabana-mto':
+          titleTxt = "Validación Sabana MTO";
+          descTxt = "Revisa manualmente, por segmentación, a qué tiendas va cada referencia antes de exportar el resultado final.";
+          break;
         case 'module-generador-solicitud':
           titleTxt = "Generador de Estructura";
           descTxt = "Genera la hoja DETALLE (una fila por talla matriculada) a partir de un Excel de referencias nuevas.";
@@ -5125,7 +5533,10 @@
         if (grupoEl) grupoEl.innerHTML = Object.entries(data.por_grupo || {}).map(([k, v]) => `
           <div style="display:flex; justify-content: space-between; align-items: center; gap: 10px;">
             <span style="color: rgba(248,250,252,0.9);">${k}</span>
-            <strong style="color: #ffffff;">${v}</strong>
+            <span style="display:flex; gap: 14px; color: rgba(248,250,252,0.8);">
+              <span>${Number(v).toLocaleString('es-CO')} referencias</span>
+              <strong style="color: #ffffff;">Mínimo: ${Number(data.por_grupo_minimo?.[k] || 0).toLocaleString('es-CO')}</strong>
+            </span>
           </div>
           <div style="height: 6px; width: 100%; background: rgba(255,255,255,0.08); border-radius: 999px; overflow:hidden; margin-top: 6px;">
             <div style="width: ${total ? ((v / total) * 100).toFixed(1) : 0}%; height: 100%; background: #22d3ee;"></div>
@@ -7719,6 +8130,48 @@
     }
 
     /* ── Outlet Module Logic ── */
+    let outletForzadoRowId = 0;
+    function agregarFilaForzado() {
+      const rowId = outletForzadoRowId++;
+      const container = document.getElementById('outlet-forzados-rows');
+      const row = document.createElement('div');
+      row.className = 'outlet-forzado-row';
+      row.dataset.rowId = rowId;
+      row.style.cssText = 'display:flex; gap:8px; align-items:center;';
+      row.innerHTML = `
+        <input type="text" placeholder="ID Tienda (ej. CO710)" class="outlet-forzado-id" style="flex:1; padding:8px; border:1px solid var(--border); border-radius:6px; font-size:12px;">
+        <input type="text" placeholder="Tipo de prenda (ej. PIJAMA)" class="outlet-forzado-tipo" style="flex:1; padding:8px; border:1px solid var(--border); border-radius:6px; font-size:12px;">
+        <input type="number" placeholder="%" min="1" max="100" class="outlet-forzado-pct" style="width:70px; padding:8px; border:1px solid var(--border); border-radius:6px; font-size:12px;">
+        <button type="button" onclick="this.closest('.outlet-forzado-row').remove()" style="background:none; border:none; color:#ef4444; cursor:pointer; padding:4px; display:flex;">
+          <i data-lucide="trash-2" style="width:16px;"></i>
+        </button>
+      `;
+      container.appendChild(row);
+      lucide.createIcons();
+    }
+
+    const OUTLET_GENEROS = ['MUJER','HOMBRE','NIÑA','NIÑO','CAMINADOR NIÑA','CAMINADOR NIÑO','BEBE NIÑA','BEBE NIÑO','JUNIOR NIÑA','JUNIOR NIÑO'];
+    let outletRepartoRowId = 0;
+    function agregarFilaReparto() {
+      const rowId = outletRepartoRowId++;
+      const container = document.getElementById('outlet-reparto-rows');
+      const row = document.createElement('div');
+      row.className = 'outlet-reparto-row';
+      row.dataset.rowId = rowId;
+      row.style.cssText = 'display:flex; gap:8px; align-items:center;';
+      const opciones = OUTLET_GENEROS.map(g => `<option value="${g}">${g}</option>`).join('');
+      row.innerHTML = `
+        <input type="text" placeholder="ID Tienda (ej. CO710)" class="outlet-reparto-id" style="flex:1; padding:8px; border:1px solid var(--border); border-radius:6px; font-size:12px;">
+        <select class="outlet-reparto-genero" style="flex:1; padding:8px; border:1px solid var(--border); border-radius:6px; font-size:12px;">${opciones}</select>
+        <input type="number" placeholder="%" min="1" max="100" class="outlet-reparto-pct" style="width:70px; padding:8px; border:1px solid var(--border); border-radius:6px; font-size:12px;">
+        <button type="button" onclick="this.closest('.outlet-reparto-row').remove()" style="background:none; border:none; color:#ef4444; cursor:pointer; padding:4px; display:flex;">
+          <i data-lucide="trash-2" style="width:16px;"></i>
+        </button>
+      `;
+      container.appendChild(row);
+      lucide.createIcons();
+    }
+
     function updateOutletLabel(input) {
       const file = input.files[0];
       if (file) {
@@ -7728,6 +8181,62 @@
       } else {
         document.getElementById('btn-outlet').disabled = true;
       }
+    }
+
+    function renderExclusionesOutlet(resumen) {
+      const container = document.getElementById('outlet-exclusiones-alert');
+      if (!resumen || resumen.length === 0) {
+        container.innerHTML = `
+        <div class="status-msg" style="background: rgba(16, 185, 129, 0.06); border: 1px solid rgba(16, 185, 129, 0.25);">
+          <i data-lucide="shield-check" style="width:22px; color:#10b981;"></i>
+          <div>
+            <strong>Sin exclusiones por reglas de negocio</strong>
+            <p style="font-size:12px; margin-top:4px; color:var(--text-muted);">
+              Ninguna fila fue descartada por clima (chaqueta/buzo) ni por la excepción de CO766 en esta corrida.
+            </p>
+          </div>
+        </div>
+      `;
+        lucide.createIcons();
+        return;
+      }
+
+      const filas = resumen.map(r => `
+        <tr>
+          <td style="padding:8px 10px; border-bottom:1px solid var(--border);">${escapeHtml(r.regla)}</td>
+          <td style="padding:8px 10px; border-bottom:1px solid var(--border); text-align:center;">${r.filas}</td>
+          <td style="padding:8px 10px; border-bottom:1px solid var(--border); text-align:center;">${r.unidades_excluidas}</td>
+          <td style="padding:8px 10px; border-bottom:1px solid var(--border); text-align:center;">${r.tiendas}</td>
+          <td style="padding:8px 10px; border-bottom:1px solid var(--border); text-align:center;">${r.referencias}</td>
+        </tr>
+      `).join('');
+
+      container.innerHTML = `
+        <div class="status-msg" style="background: rgba(245, 158, 11, 0.07); border: 1px solid rgba(245, 158, 11, 0.3); align-items:flex-start;">
+          <i data-lucide="alert-triangle" style="width:22px; color:#d97706; flex-shrink:0;"></i>
+          <div style="width:100%;">
+            <strong>Esta corrida excluyó filas por reglas de negocio</strong>
+            <p style="font-size:12px; margin:4px 0 10px; color:var(--text-muted);">
+              Estas filas tenían necesidad calculada mayor a 0 pero quedaron en 0 por una regla dura (no por falta de stock ni presupuesto).
+            </p>
+            <div style="overflow-x:auto;">
+              <table style="width:100%; border-collapse:collapse; font-size:12px; background:white; border-radius:6px; overflow:hidden;">
+                <thead style="background: var(--surface);">
+                  <tr>
+                    <th style="padding:8px 10px; text-align:left; border-bottom:1px solid var(--border);">Regla</th>
+                    <th style="padding:8px 10px; text-align:center; border-bottom:1px solid var(--border);">Filas</th>
+                    <th style="padding:8px 10px; text-align:center; border-bottom:1px solid var(--border);">Unidades excluidas</th>
+                    <th style="padding:8px 10px; text-align:center; border-bottom:1px solid var(--border);">Tiendas</th>
+                    <th style="padding:8px 10px; text-align:center; border-bottom:1px solid var(--border);">Referencias</th>
+                  </tr>
+                </thead>
+                <tbody>${filas}</tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+      lucide.createIcons();
     }
 
     async function generarSabanaOutlet() {
@@ -7743,9 +8252,37 @@
       loader.style.display = 'block';
       text.style.display = 'none';
       statusDiv.innerHTML = '';
+      document.getElementById('outlet-exclusiones-alert').innerHTML = '';
+
+      const generosSeleccionados = Array.from(document.querySelectorAll('.outlet-genero-cb:checked'))
+        .map(cb => cb.value);
+
+      const forzadosSeleccionados = Array.from(document.querySelectorAll('.outlet-forzado-row'))
+        .map(row => ({
+          id: row.querySelector('.outlet-forzado-id').value.trim().toUpperCase(),
+          tipo_de_prenda: row.querySelector('.outlet-forzado-tipo').value.trim().toUpperCase(),
+          porcentaje: parseFloat(row.querySelector('.outlet-forzado-pct').value)
+        }))
+        .filter(f => f.id && f.tipo_de_prenda && !isNaN(f.porcentaje) && f.porcentaje > 0);
+
+      const repartoSeleccionado = Array.from(document.querySelectorAll('.outlet-reparto-row'))
+        .map(row => ({
+          id: row.querySelector('.outlet-reparto-id').value.trim().toUpperCase(),
+          genero: row.querySelector('.outlet-reparto-genero').value,
+          porcentaje: parseFloat(row.querySelector('.outlet-reparto-pct').value)
+        }))
+        .filter(f => f.id && f.genero && !isNaN(f.porcentaje) && f.porcentaje > 0);
+
+      const topeConcentracion = document.getElementById('outlet-tope-concentracion').value;
+      const topeSabanaAjustada = document.getElementById('outlet-tope-sabana-ajustada').value;
 
       const formData = new FormData();
       formData.append('tc_inventario', file);
+      formData.append('generos_manual', JSON.stringify(generosSeleccionados));
+      formData.append('forzados_manual', JSON.stringify(forzadosSeleccionados));
+      formData.append('reparto_genero_manual', JSON.stringify(repartoSeleccionado));
+      formData.append('tope_concentracion_sku', topeConcentracion || '0');
+      formData.append('tope_sabana_ajustada', topeSabanaAjustada || '0');
 
       try {
         const response = await fetch('/sabana-outlet/generate', {
@@ -7756,6 +8293,13 @@
         if (!response.ok) {
           const message = await readErrorMessage(response);
           throw new Error(message || 'Error en el servidor.');
+        }
+
+        let resumenExclusiones = [];
+        try {
+          resumenExclusiones = JSON.parse(response.headers.get('X-Exclusiones-Resumen') || '[]');
+        } catch (e) {
+          resumenExclusiones = [];
         }
 
         const blob = await response.blob();
@@ -7773,6 +8317,8 @@
           </div>
         </div>
       `;
+
+        renderExclusionesOutlet(resumenExclusiones);
       } catch (err) {
         statusDiv.innerHTML = `
         <div class="status-msg error">

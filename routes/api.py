@@ -7,6 +7,7 @@ from models.schemas import (
 )
 from services.algorithm import distribuir_inventario
 from services.sabana_service import generate_sabana_mto
+from services.sabana_mto_validacion_service import cargar_para_validacion as cargar_validacion_sabana_mto, exportar_validacion as exportar_validacion_sabana_mto
 from services.unit_request_service import generate_unit_request
 from services.solicitud_unidades_service import consultar_solicitud_unidades, get_solicitud_unidades_dataframe, resumen_solicitud_unidades, resumen_solicitud_unidades_por_referencia, generar_reporte_cobertura_archivo
 from services.inv_tiendas_service import resumen_inventario_tiendas, exportar_inventario_tiendas
@@ -379,6 +380,55 @@ async def generate_sabana_mto_endpoint(
         raise HTTPException(status_code=500, detail=f"Error generando Sabana MTO: {str(e)}")
 
 
+@router.post("/sabana-mto/validacion/cargar", tags=["Sabana MTO"])
+async def cargar_validacion_sabana_mto_endpoint(
+    archivo: UploadFile = File(..., description="Excel generado por Consolidado Sabana MTO (hoja BD)")
+):
+    """
+    Carga el Excel de Sabana MTO y lo organiza como matriz Referencia x Tienda = Unidades,
+    agrupada por SEG, para revisión manual de a qué tiendas va cada referencia.
+    """
+    if not (archivo.filename.endswith('.xlsx') or archivo.filename.endswith('.xls')):
+        raise HTTPException(status_code=400, detail="El archivo debe ser un Excel.")
+    try:
+        content = await archivo.read()
+        return cargar_validacion_sabana_mto(content)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        import traceback
+        print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Error cargando validación de Sabana MTO: {str(e)}")
+
+
+@router.post("/sabana-mto/validacion/exportar", tags=["Sabana MTO"])
+async def exportar_validacion_sabana_mto_endpoint(payload: Dict[str, Any] = Body(...)):
+    """
+    Reconstruye el Excel de Sabana MTO excluyendo las combinaciones Referencia+Tienda
+    marcadas manualmente como "no va" durante la revisión en /sabana-mto/validacion/cargar.
+    """
+    token = payload.get('token')
+    exclusiones = payload.get('exclusiones', [])
+    if not token:
+        raise HTTPException(status_code=400, detail="Falta el token de la sesión de validación.")
+    try:
+        output = exportar_validacion_sabana_mto(token, exclusiones)
+        headers = {
+            'Content-Disposition': 'attachment; filename="Sabana_MTO_Validado.xlsx"'
+        }
+        return StreamingResponse(
+            output,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers=headers
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        import traceback
+        print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Error exportando validación de Sabana MTO: {str(e)}")
+
+
 @router.post("/unit-request/generate", tags=["Solicitud de Unidades"])
 async def generate_unit_request_endpoint(
     solicitud: UploadFile = File(..., description="Archivo Excel de Solicitud de Unidades (Hoja DETALLE)"),
@@ -743,32 +793,73 @@ def export_validacion_pedidos(
 
 @router.post("/sabana-outlet/generate", tags=["Sabana Outlet"])
 async def generate_sabana_outlet_endpoint(
-    tc_inventario: UploadFile = File(..., description="Archivo Excel TC INVENTARIO (Hojas Cargue y Requerido)")
+    tc_inventario: UploadFile = File(..., description="Archivo Excel TC INVENTARIO (Hojas Cargue y Requerido)"),
+    generos_manual: str = Form("[]", description="Lista JSON de géneros a cargar manualmente. Vacío = usa la matriz de segmentación por tienda."),
+    forzados_manual: str = Form("[]", description="Lista JSON de cuotas forzadas por tipo de prenda: [{id, tipo_de_prenda, porcentaje}]"),
+    reparto_genero_manual: str = Form("[]", description="Lista JSON de reparto manual del SABANA entre géneros de una tienda mixta: [{id, genero, porcentaje}]"),
+    tope_concentracion_sku: int = Form(100, description="Máximo de unidades de un mismo SKU (referencia+talla+color) que una sola tienda puede recibir. 0 o vacío para desactivar."),
+    tope_sabana_ajustada: int = Form(40, description="Tope para la columna adicional 'SabanaFinal Ajustada' (no reemplaza a SabanaFinal). 0 o vacío para omitir la columna.")
 ):
     """
     Genera el reporte de distribución Sabana Outlet.
     Requiere el archivo TC INVENTARIO y utiliza maestras estáticas del servidor.
+    Si se envían géneros manuales, reemplazan el filtro automático de la matriz de segmentación.
+    Si se envían forzados manuales, fuerzan una cuota (% del SABANA) por tienda/tipo de prenda.
+    En tiendas con más de un género habilitado, el SABANA se reparte en partes iguales entre
+    géneros por defecto; reparto_genero_manual permite priorizar el % de uno o más géneros puntuales.
+    tope_concentracion_sku evita que una sola tienda absorba toda la disponibilidad de un SKU
+    puntual; el remanente queda libre para otras tiendas elegibles de esa misma talla.
+    tope_sabana_ajustada agrega la columna 'SabanaFinal Ajustada' (SabanaFinal topado a ese valor).
     """
+    import json
     if not (tc_inventario.filename.endswith('.xlsx') or tc_inventario.filename.endswith('.xls')):
         raise HTTPException(status_code=400, detail="El archivo TC INVENTARIO debe ser un Excel.")
-    
+
+    try:
+        generos_list = json.loads(generos_manual) or None
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="generos_manual debe ser una lista JSON válida.")
+
+    try:
+        forzados_list = json.loads(forzados_manual) or None
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="forzados_manual debe ser una lista JSON válida.")
+
+    try:
+        reparto_genero_list = json.loads(reparto_genero_manual) or None
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="reparto_genero_manual debe ser una lista JSON válida.")
+
     try:
         tc_content = await tc_inventario.read()
-        
-        output = generate_sabana_outlet(tc_content)
-        
+
+        output, resumen_exclusiones = generate_sabana_outlet(
+            tc_content,
+            generos_manual=generos_list,
+            forzados_manual=forzados_list,
+            reparto_genero_manual=reparto_genero_list,
+            tope_concentracion_sku=tope_concentracion_sku if tope_concentracion_sku else None,
+            tope_sabana_ajustada=tope_sabana_ajustada if tope_sabana_ajustada else None,
+        )
+
         fecha_hoy = datetime.now().strftime("%d-%m-%Y")
         filename = f"Sabanas_Outlet_{fecha_hoy}.xlsx"
-        
+
         headers = {
-            'Content-Disposition': f'attachment; filename="{filename}"'
+            'Content-Disposition': f'attachment; filename="{filename}"',
+            # Resumen de exclusiones por regla de negocio (chaqueta/buzo por clima, CO766), para que
+            # la interfaz siempre muestre una alerta con lo que se excluyó en esta corrida.
+            'X-Exclusiones-Resumen': json.dumps(resumen_exclusiones, ensure_ascii=True),
+            'Access-Control-Expose-Headers': 'X-Exclusiones-Resumen',
         }
-        
+
         return StreamingResponse(
             output,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers=headers
         )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         import traceback
         print(traceback.format_exc())

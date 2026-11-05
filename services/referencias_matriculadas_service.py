@@ -76,6 +76,7 @@ def get_referencias_matriculadas(fecha=None, codigo_tienda=None, pais="Colombia"
                    [{grupo_col}] AS GRUPO,
                    [{personaje_col}] AS PERSONAJE,
                    [{tipo_prenda_col}] AS TIPO_DE_PRENDA,
+                   [{minimo_col}] AS MINIMO,
                    {tiendas_ii_select},
                    {clasificacion_select}
             FROM [dbo].[tblAgotados]
@@ -150,6 +151,7 @@ def get_referencias_matriculadas_summary(fecha=None, codigo_tienda=None, pais="C
             "total_referencias_matriculadas": 0,
             "tienda_nombre": "",
             "por_grupo": {},
+            "por_grupo_minimo": {},
             "por_personaje": {},
             "por_tipo_prenda": {},
             "por_clasificacion_procesada": {},
@@ -176,6 +178,9 @@ def get_referencias_matriculadas_summary(fecha=None, codigo_tienda=None, pais="C
     normalized["CLASIFICACION_PROCESADA"] = normalized["CLASIFICACION_PROCESADA"].fillna("Sin dato").astype(str).str.strip().replace({"": "Sin dato"})
     normalized["TIENDAS_II"] = normalized["TIENDAS_II"].fillna("").astype(str).str.strip()
     normalized["REFERENCIA"] = normalized["REFERENCIA"].fillna("").astype(str).str.strip()
+    if "MINIMO" not in normalized.columns:
+        normalized["MINIMO"] = 0
+    normalized["MINIMO"] = pd.to_numeric(normalized["MINIMO"], errors="coerce").fillna(0)
 
     dedup = normalized.drop_duplicates(subset=["REFERENCIA", "GRUPO", "PERSONAJE", "TIPO_DE_PRENDA", "CLASIFICACION_PROCESADA", "TIENDAS_II"])
 
@@ -188,6 +193,10 @@ def get_referencias_matriculadas_summary(fecha=None, codigo_tienda=None, pais="C
         "por_grupo": {
             str(key): int(value)
             for key, value in dedup.groupby("GRUPO")["REFERENCIA"].nunique().sort_values(ascending=False).to_dict().items()
+        },
+        "por_grupo_minimo": {
+            str(key): int(value)
+            for key, value in normalized.groupby("GRUPO")["MINIMO"].sum().items()
         },
         "por_personaje": {
             str(key): int(value)

@@ -71,7 +71,15 @@ RUTA_MAESTRA_DCTO = r"\\10.10.10.56\InteligenciaNegocios\INTELIGENCIA\Maestras\M
 RUTA_MATRIZ = r"\\10.10.10.56\InteligenciaNegocios\INTELIGENCIA\ANGEL\Proyecto Segmentacion\BD_Segmentacion.xlsx"
 RUTA_CICLICIDAD = r"\\10.10.10.56\InteligenciaNegocios\INTELIGENCIA\ANGEL\Proyecto Segmentacion\Ciclicidad.xlsx"
 
-def generate_sabana_outlet(tc_content: bytes):
+# Géneros válidos: deben coincidir exactamente con las columnas de la hoja 'Matriz' de RUTA_MATRIZ
+GENEROS_DISPONIBLES = [
+    'MUJER', 'HOMBRE', 'NIÑA', 'NIÑO',
+    'CAMINADOR NIÑO', 'CAMINADOR NIÑA',
+    'BEBE NIÑO', 'BEBE NIÑA',
+    'JUNIOR NIÑO', 'JUNIOR NIÑA',
+]
+
+def generate_sabana_outlet(tc_content: bytes, generos_manual: list[str] = None, forzados_manual: list[dict] = None, reparto_genero_manual: list[dict] = None, tope_concentracion_sku: int = 100, tope_sabana_ajustada: int = 40):
     """
     Replica la lógica del notebook Sabanas_outlet.ipynb integrándola al proyecto.
     """
@@ -111,6 +119,11 @@ def generate_sabana_outlet(tc_content: bytes):
     WHERE STOCK > 0 OR ENTRANSITO > 0
     '''
     df_inv = pd.read_sql(SQL_QUERY_INV_TIENDAS, conn_inv)
+    # Normalizar ANTES de agrupar (ver comentario equivalente en df_ventas): evita que espacios/
+    # mayúsculas inconsistentes en STOCKS/ARTICULOS sobrevivan como filas "duplicadas" que luego
+    # inflan INV_TOTAL vía fan-out en el merge con 'df'.
+    for col in ['REFPROVEEDOR', 'TALLA', 'COLOR', 'CODALMACEN']:
+        df_inv[col] = df_inv[col].astype(str).str.strip().str.upper()
     df_inv = df_inv.groupby(['REFPROVEEDOR', 'TALLA', 'COLOR', 'CODALMACEN'])['INV_TOTAL'].sum().reset_index()
     conn_inv.close()
 
@@ -152,10 +165,21 @@ def generate_sabana_outlet(tc_content: bytes):
     """
     df_ventas = pd.read_sql(SQL_QUERY_VENTAS, conn_inte)
     conn_inte.close()
-    
-    df_ventas = df_ventas.groupby(["CODALMACEN", "REFERENCIA", "TALLA", "COLOR"])["UNIDADES"].sum().reset_index()
+
+    # Normalizar ANTES de agrupar: si no, espacios/mayúsculas inconsistentes en la fuente dejan
+    # filas "duplicadas" (misma clave real, distinta cadena) que el groupby no colapsa, y que luego
+    # duplican la fila de 'df' al hacer merge (una fila que matchea 2 filas del lado derecho produce
+    # 2 filas de salida), inflando artificialmente NECESIDAD para ese SKU puntual.
     for col in ['CODALMACEN', 'REFERENCIA', 'TALLA', 'COLOR']:
-        df_ventas[col] = df_ventas[col].str.replace(' ', '')
+        df_ventas[col] = df_ventas[col].astype(str).str.replace(' ', '').str.upper()
+    df_ventas = df_ventas.groupby(["CODALMACEN", "REFERENCIA", "TALLA", "COLOR"])["UNIDADES"].sum().reset_index()
+
+    # VentasColombia incluye devoluciones como unidades negativas (no hay filtro UNIDADES>0 en el
+    # SELECT), así que la suma de 31 días puede dar negativa si las devoluciones superan la venta
+    # real en la ventana. Para esta necesidad, "vendió negativo" no es distinto de "no vendió": se
+    # deja en 0. Sin este piso, un UNIDADES negativo arrastra PesoVenta/CuotaVenta/Sabana a negativo
+    # más abajo, aunque NECESIDAD_VENTA ya estaba protegida por su propio max(...,0).
+    df_ventas['UNIDADES'] = df_ventas['UNIDADES'].clip(lower=0)
 
     # 3. Procesamiento de Lógica (Merges y Filtros)
     df_sabana = pd.merge(df_inv100, df_parametrizacion, left_on='Referencia', right_on='REFERENCIA', how='left')
@@ -194,13 +218,26 @@ def generate_sabana_outlet(tc_content: bytes):
     df['ORDEN'] = pd.to_numeric(df['RANK_VTA'], errors='coerce').fillna(999).astype(int)
     df['ORDEN'] = np.where(df['ID']=="CO571", 1, df['ORDEN'])
 
-    df_matriz = pd.read_excel(RUTA_MATRIZ, sheet_name='Matriz', header=0)
-    df = pd.merge(df, df_matriz, on='GENERO_TIENDA', how='left')
-    
-    def get_genero(row):
-        return row[row['GENERO']]
-    df['AplicaGenero'] = df.apply(get_genero, axis=1)
-    df = df[df['AplicaGenero'] == 1]
+    if generos_manual:
+        # Pedido manual: el usuario elige qué géneros cargar/despachar en este cruce,
+        # en vez de depender de la matriz de segmentación por GENERO_TIENDA.
+        generos_invalidos = [g for g in generos_manual if g.strip().upper() not in GENEROS_DISPONIBLES]
+        if generos_invalidos:
+            raise ValueError(
+                f"Géneros no reconocidos: {generos_invalidos}. Valores válidos: {GENEROS_DISPONIBLES}"
+            )
+        generos_validos = {g.strip().upper() for g in generos_manual}
+        df['GENERO_FILTRO'] = df['GENERO'].astype(str).str.strip().str.upper()
+        df = df[df['GENERO_FILTRO'].isin(generos_validos)]
+        df.drop(columns=['GENERO_FILTRO'], inplace=True)
+    else:
+        df_matriz = pd.read_excel(RUTA_MATRIZ, sheet_name='Matriz', header=0)
+        df = pd.merge(df, df_matriz, on='GENERO_TIENDA', how='left')
+
+        def get_genero(row):
+            return row[row['GENERO']]
+        df['AplicaGenero'] = df.apply(get_genero, axis=1)
+        df = df[df['AplicaGenero'] == 1]
 
     df_requerido = requerido_df[['EQ_COD2', 'GENERO', 'TIPO_DE_PRENDA', 'TALLA', 'Requerido', 'PRIORIDAD']].copy()
     
@@ -256,15 +293,157 @@ def generate_sabana_outlet(tc_content: bytes):
     # 6. Cálculo de NECESIDAD
     tiendas_especiales = ["CO570", "CO571", "CO574", "CO584", "CO746", "CO889", "CO903", "CO105", "CO108", "CO111", "CO112", "CO117", "CO153", "CO423", "CO710", "CO744", "CO754", "CO890"]
     curva_std, curva_especial = 5, 10
-    
-    df['NECESIDAD'] = np.where(
-        df['ID'].isin(tiendas_especiales),
-        np.maximum(df['UNIDADES'] + curva_especial - df['INV_TOTAL'] - df['COMPROMISO'], 0),
-        np.maximum(df['UNIDADES'] + curva_std - df['INV_TOTAL'] - df['COMPROMISO'], 0)
+
+    df['Colchon'] = np.where(df['ID'].isin(tiendas_especiales), curva_especial, curva_std)
+    df['NECESIDAD_VENTA'] = np.maximum(df['UNIDADES'] + df['Colchon'] - df['INV_TOTAL'] - df['COMPROMISO'], 0)
+
+    # El Requerido del TC INVENTARIO se define por Genero+Tipo_de_Prenda+Talla+Tienda (sin color).
+    # Se reparte proporcional al Disponible en bodega de cada referencia/color de esa talla,
+    # para poder comparar el objetivo contra el stock que la tienda ya tiene de ESA referencia puntual.
+    grupo_requerido = ['ID', 'GENERO', 'TIPO_DE_PRENDA', 'Talla']
+    df['DisponibleGrupo'] = df.groupby(grupo_requerido)['Disponible'].transform('sum')
+    df['RequeridoColor'] = np.where(
+        df['DisponibleGrupo'] > 0,
+        df['Requerido'].fillna(0) * (df['Disponible'] / df['DisponibleGrupo']),
+        0
     )
+    df['NECESIDAD_REQ'] = np.maximum(df['RequeridoColor'] - df['INV_TOTAL'] - df['COMPROMISO'], 0)
+
+    # Suavizado: Requerido no puede empujar la necesidad más allá de 3x la venta real de 31 días,
+    # salvo el mismo colchón mínimo (5 u. / 10 u. especiales) para referencias con venta=0 que nunca
+    # se han distribuido — sin ese piso, una referencia nueva nunca podría recibir nada vía Requerido.
+    FACTOR_TOPE_REQUERIDO_POR_VENTA = 3
+    df['TopeRequeridoPorVenta'] = np.maximum(df['UNIDADES'] * FACTOR_TOPE_REQUERIDO_POR_VENTA, df['Colchon'])
+    df['NECESIDAD_REQ'] = np.minimum(df['NECESIDAD_REQ'], df['TopeRequeridoPorVenta'])
+
+    df['NECESIDAD'] = np.maximum(df['NECESIDAD_VENTA'], df['NECESIDAD_REQ'])
     df['NECESIDAD'] = np.where(df['Requerido'] <= 0, 0, df['NECESIDAD'])
-    df['NECESIDAD'] = np.where((df['TIPO_DE_PRENDA']=='CHAQUETA') & (df['CLIMA']!='FRIO'), 0, df['NECESIDAD'])
-    df['NECESIDAD'] = np.where((df['ID']=='CO766') & (df['CLASIFICACION'].isin(['MTA-O','MTA-OS'])), 0, df['NECESIDAD'])
+
+    # Pedido manual forzado: fuerza una cuota (% del SABANA/presupuesto de la tienda) para un
+    # tipo_de_prenda puntual en una tienda puntual, aunque Requerido/ventas no lo hayan disparado.
+    # La cuota se reparte proporcional al Disponible de bodega entre géneros/tallas/colores de ese
+    # tipo_de_prenda, y se eleva Requerido + PRIORIDAD solo en esas filas para que el loop de
+    # asignación no lo recorte por el tope de Requerido ni lo postergue frente a otras categorías.
+    if forzados_manual:
+        df['NECESIDAD_FORZADA'] = 0.0
+        df['RequeridoForzado'] = np.nan
+        for forzado in forzados_manual:
+            try:
+                store_id = str(forzado['id']).strip().upper()
+                tipo = str(forzado['tipo_de_prenda']).strip().upper()
+                porcentaje = float(forzado['porcentaje'])
+            except (KeyError, TypeError, ValueError):
+                raise ValueError(
+                    f"Forzado manual inválido: {forzado}. Debe traer 'id', 'tipo_de_prenda' y 'porcentaje' numérico."
+                )
+            if not (0 < porcentaje <= 100):
+                raise ValueError(f"Porcentaje inválido para {store_id}/{tipo}: {porcentaje}. Debe estar entre 0 y 100.")
+
+            mask = (df['ID'] == store_id) & (df['TIPO_DE_PRENDA'] == tipo)
+            if not mask.any():
+                continue  # Sin candidatos de bodega (con Disponible) para esa combinación
+
+            cuota_total = (porcentaje / 100) * df.loc[mask, 'SABANA'].iloc[0]
+            disponible_grupo = df.loc[mask, 'Disponible'].sum()
+            if disponible_grupo > 0:
+                cuota_fila = cuota_total * (df.loc[mask, 'Disponible'] / disponible_grupo)
+                necesidad_fila = np.maximum(cuota_fila - df.loc[mask, 'INV_TOTAL'] - df.loc[mask, 'COMPROMISO'], 0)
+                df.loc[mask, 'NECESIDAD_FORZADA'] = np.maximum(df.loc[mask, 'NECESIDAD_FORZADA'], necesidad_fila)
+                df.loc[mask, 'RequeridoForzado'] = np.fmax(df.loc[mask, 'RequeridoForzado'].fillna(0), cuota_fila)
+
+        es_forzado = df['RequeridoForzado'].notna()
+        df['NECESIDAD'] = np.maximum(df['NECESIDAD'], df['NECESIDAD_FORZADA'])
+        df['Requerido'] = np.where(es_forzado, np.maximum(df['Requerido'].fillna(0), df['RequeridoForzado']), df['Requerido'])
+        df['PRIORIDAD'] = np.where(es_forzado, 9999, df['PRIORIDAD'])
+
+    # Reglas de negocio (aplican también sobre la necesidad forzada). Antes de aplicarlas, se
+    # guarda qué necesidad tenía cada fila para poder reportar, al final, cuánto se excluyó por
+    # cada regla (ver resumen_exclusiones) — de lo contrario esas unidades desaparecen en silencio.
+    necesidad_antes_reglas = df['NECESIDAD'].copy()
+    mask_chaqueta_calido = (df['TIPO_DE_PRENDA'] == 'CHAQUETA') & (df['CLIMA'] != 'FRIO')
+    mask_buzo_calido = (df['TIPO_DE_PRENDA'] == 'BUZO') & (df['CLIMA'] == 'CALIDO')
+    mask_co766 = (df['ID'] == 'CO766') & (df['CLASIFICACION'].isin(['MTA-O', 'MTA-OS']))
+
+    reglas_exclusion = [
+        ('Chaqueta fuera de clima frío', mask_chaqueta_calido),
+        ('Buzo en clima cálido', mask_buzo_calido),
+        ('CO766 con clasificación MTA-O/MTA-OS', mask_co766),
+    ]
+    resumen_exclusiones = []
+    for nombre_regla, mask_regla in reglas_exclusion:
+        mask_con_necesidad = mask_regla & (necesidad_antes_reglas > 0)
+        if mask_con_necesidad.any():
+            filas = df.loc[mask_con_necesidad]
+            resumen_exclusiones.append({
+                'regla': nombre_regla,
+                'filas': int(mask_con_necesidad.sum()),
+                'unidades_excluidas': round(float(necesidad_antes_reglas[mask_con_necesidad].sum()), 1),
+                'tiendas': int(filas['ID'].nunique()),
+                'referencias': int(filas['Referencia'].nunique()),
+            })
+
+    df['NECESIDAD'] = np.where(mask_chaqueta_calido, 0, df['NECESIDAD'])
+    df['NECESIDAD'] = np.where(mask_buzo_calido, 0, df['NECESIDAD'])
+    df['NECESIDAD'] = np.where(mask_co766, 0, df['NECESIDAD'])
+
+    if forzados_manual:
+        # Reordenar: las filas forzadas (PRIORIDAD=9999) deben procesarse primero dentro de su
+        # tienda en el loop de asignación, para no quedar relegadas frente al resto de categorías.
+        df = df.sort_values(by=['ORDEN', 'PRIORIDAD'], ascending=[True, False])
+
+    # Reparto equitativo del SABANA entre los géneros habilitados por tienda (outlets mixtos:
+    # Bebé/Caminador/Niña/Niño). Sin esto, el género con más referencias disponibles en bodega
+    # (normalmente Niña/Niño) agota el presupuesto de la tienda antes de llegar a los demás.
+    # Por defecto cada género habilitado recibe una parte igual del SABANA; reparto_genero_manual
+    # permite fijar el % de uno o más géneros puntuales, y el resto de géneros de esa misma tienda
+    # se reparten equitativamente lo que quede.
+    generos_por_tienda = df.groupby('ID')['GENERO'].transform('nunique')
+    df['CupoGeneroPct'] = np.where(generos_por_tienda > 1, 1.0 / generos_por_tienda, 1.0)
+
+    if reparto_genero_manual:
+        overrides_por_tienda = {}
+        for item in reparto_genero_manual:
+            try:
+                store_id = str(item['id']).strip().upper()
+                genero = str(item['genero']).strip().upper()
+                porcentaje = float(item['porcentaje'])
+            except (KeyError, TypeError, ValueError):
+                raise ValueError(
+                    f"Reparto de género inválido: {item}. Debe traer 'id', 'genero' y 'porcentaje' numérico."
+                )
+            if not (0 < porcentaje <= 100):
+                raise ValueError(f"Porcentaje inválido para {store_id}/{genero}: {porcentaje}. Debe estar entre 0 y 100.")
+            overrides_por_tienda.setdefault(store_id, {})[genero] = porcentaje / 100
+
+        for store_id, overrides in overrides_por_tienda.items():
+            mask_store = df['ID'] == store_id
+            if not mask_store.any():
+                continue
+            generos_tienda = df.loc[mask_store, 'GENERO'].unique().tolist()
+            overrides_aplicables = {g: pct for g, pct in overrides.items() if g in generos_tienda}
+            suma_overrides = sum(overrides_aplicables.values())
+            if suma_overrides > 1:
+                raise ValueError(
+                    f"La suma de porcentajes de reparto para la tienda {store_id} supera el 100% ({suma_overrides*100:.0f}%)."
+                )
+            generos_restantes = [g for g in generos_tienda if g not in overrides_aplicables]
+            pct_restante = (1 - suma_overrides) / len(generos_restantes) if generos_restantes else 0
+
+            for genero in generos_tienda:
+                pct = overrides_aplicables.get(genero, pct_restante)
+                mask_genero = mask_store & (df['GENERO'] == genero)
+                df.loc[mask_genero, 'CupoGeneroPct'] = pct
+
+    df['CupoGenero'] = df['CupoGeneroPct'] * df['SABANA']
+
+    # Reparto del Requerido entre referencias de la MISMA tienda+bucket (Género+Tipo+Talla),
+    # proporcional a su venta real — no por el orden incidental en que llegaron de SQL. Las
+    # referencias con venta se reparten el Requerido según su peso de venta; las que no tienen
+    # venta (referencia nueva, nunca distribuida) reciben un cargue mínimo fijo (el mismo colchón)
+    # en vez de quedar en 0 solo por estar de últimas en la fila.
+    grupo_bucket = ['ID', 'GENERO', 'TIPO_DE_PRENDA', 'Talla']
+    df['VentasGrupo'] = df.groupby(grupo_bucket)['UNIDADES'].transform('sum')
+    df['PesoVenta'] = np.where(df['VentasGrupo'] > 0, df['UNIDADES'] / df['VentasGrupo'], 0)
 
     # 7. Algoritmo de Asignación (Loop)
     df['SabanaFinal'] = 0
@@ -275,21 +454,51 @@ def generate_sabana_outlet(tc_content: bytes):
         df['NECESIDAD2'] = np.where(df['ID'] == tid, df['NECESIDAD'], 0)
         df['AcumuladoNec'] = df.groupby(['Referencia', 'Talla','Color'])['NECESIDAD2'].cumsum()
         df['Asignado'] = np.where(df['AcumuladoNec'] <= df['Disponible'], df['NECESIDAD2'], np.maximum(df['Disponible']-(df['AcumuladoNec']-df['NECESIDAD2']), 0))
-        
-        df['AcumuladoReq'] = df.groupby(['GENERO', 'TIPO_DE_PRENDA','Talla','ID'])['Asignado'].cumsum()
-        df['Sabana'] = np.where(df['AcumuladoReq'] <= df['Requerido'].fillna(0), df['Asignado'], np.maximum(round(df['Requerido'].fillna(0), 0)-(df['AcumuladoReq']-df['Asignado']), 0))
-        
-        df['AcumuladoTech'] = df.groupby(['ID'])['Sabana'].cumsum()
-        df['SabanaFinal'] = np.where(df['ID'] == tid, np.where(df['AcumuladoTech'] <= df['SABANA'], df['Sabana'], np.maximum(round(df['SABANA'], 0)-(df['AcumuladoTech']-df['Sabana']), 0)), df['SabanaFinal'])
-        
+
+        # Piso para referencias sin venta: lo mínimo entre lo que de verdad necesitan (Asignado,
+        # ya topado por el disponible de bodega) y el cargue mínimo fijo.
+        df['PisoMinimo'] = np.where(df['UNIDADES'] == 0, np.minimum(df['Asignado'], df['Colchon']), 0)
+        df['ReservaMinimos'] = df.groupby(grupo_bucket)['PisoMinimo'].transform('sum')
+        # Lo que queda del Requerido después de apartar los pisos mínimos se reparte proporcional
+        # a la venta entre las referencias que sí venden.
+        df['RequeridoParaVenta'] = np.maximum(df['Requerido'].fillna(0) - df['ReservaMinimos'], 0)
+        df['CuotaVenta'] = df['RequeridoParaVenta'] * df['PesoVenta']
+        df['Sabana'] = np.where(
+            df['UNIDADES'] == 0,
+            df['PisoMinimo'],
+            np.minimum(df['Asignado'], df['CuotaVenta'])
+        )
+
+        df['AcumuladoGenero'] = df.groupby(['ID', 'GENERO'])['Sabana'].cumsum()
+        df['SabanaGenero'] = np.where(df['AcumuladoGenero'] <= df['CupoGenero'], df['Sabana'], np.maximum(df['CupoGenero']-(df['AcumuladoGenero']-df['Sabana']), 0))
+
+        df['AcumuladoTech'] = df.groupby(['ID'])['SabanaGenero'].cumsum()
+        sabana_final_tid = np.where(df['AcumuladoTech'] <= df['SABANA'], df['SabanaGenero'], np.maximum(round(df['SABANA'], 0)-(df['AcumuladoTech']-df['SabanaGenero']), 0))
+
+        # Tope de concentración por SKU: ninguna tienda se lleva más de `tope_concentracion_sku`
+        # unidades de una misma referencia+talla+color en esta corrida. Solo actúa cuando el
+        # cálculo natural superaría el tope (si no, np.minimum no cambia nada); el remanente queda
+        # en 'Disponible' para que otra tienda elegible de la misma talla lo pueda tomar más adelante.
+        if tope_concentracion_sku is not None:
+            sabana_final_tid = np.minimum(sabana_final_tid, tope_concentracion_sku)
+
+        df['SabanaFinal'] = np.where(df['ID'] == tid, sabana_final_tid, df['SabanaFinal'])
+
         df['Gastado'] = df.groupby(['Referencia', 'Talla','Color'])['SabanaFinal'].transform('sum')
         df['Disponible'] = df['Disponible2'] - df['Gastado']
 
     df['SabanaFinal'] = df['SabanaFinal'].fillna(0).astype(int)
-    
+
+    # SabanaFinal Ajustada: columna adicional de referencia, no reemplaza a SabanaFinal.
+    # Tope de 40 unidades (si SabanaFinal < 40, queda igual); como SabanaFinal nunca supera a
+    # NECESIDAD por construcción del algoritmo (cada tope de la cascada es <= NECESIDAD), esta
+    # columna también queda siempre <= NECESIDAD.
+    if tope_sabana_ajustada is not None:
+        df['SabanaFinal Ajustada'] = np.minimum(df['SabanaFinal'], tope_sabana_ajustada).astype(int)
+
     # 8. Exportar resultado
     output = io.BytesIO()
     df.to_excel(output, sheet_name='Hoja1', index=False)
     output.seek(0)
-    
-    return output
+
+    return output, resumen_exclusiones
