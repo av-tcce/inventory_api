@@ -1737,6 +1737,23 @@
 
             <div style="margin-bottom: 32px;">
               <p style="color:var(--text-main); font-size: 13px; margin-bottom: 4px; font-weight: 600;">
+                Validar contra sábana anterior (opcional)
+              </p>
+              <p style="color:var(--text-muted); font-size: 11px; margin-bottom: 10px; line-height: 1.4;">
+                Sube la Sabana Outlet ya gestionada/despachada de la corrida anterior. Cualquier SKU
+                (tienda + referencia + talla + color) que ya esté ahí queda excluido de esta corrida —
+                no se le vuelve a generar necesidad.
+              </p>
+              <div class="drop-zone" id="dz-outlet-sabana-anterior" onclick="document.getElementById('input-outlet-sabana-anterior').click()">
+                <input type="file" id="input-outlet-sabana-anterior" hidden onchange="updateOutletSabanaAnteriorLabel(this)" />
+                <i data-lucide="file-clock"></i>
+                <h4 id="label-outlet-sabana-anterior">Seleccionar sábana anterior (opcional)</h4>
+                <p style="font-size:11px; margin-top:4px;">Debe tener columnas ID, Referencia, Talla, Color.</p>
+              </div>
+            </div>
+
+            <div style="margin-bottom: 32px;">
+              <p style="color:var(--text-main); font-size: 13px; margin-bottom: 4px; font-weight: 600;">
                 Selección manual de género (opcional)
               </p>
               <p style="color:var(--text-muted); font-size: 11px; margin-bottom: 10px; line-height: 1.4;">
@@ -8183,6 +8200,17 @@
       }
     }
 
+    function updateOutletSabanaAnteriorLabel(input) {
+      const file = input.files[0];
+      if (file) {
+        document.getElementById('label-outlet-sabana-anterior').textContent = '📄 ' + file.name;
+        document.getElementById('dz-outlet-sabana-anterior').classList.add('has-file');
+      } else {
+        document.getElementById('label-outlet-sabana-anterior').textContent = 'Seleccionar sábana anterior (opcional)';
+        document.getElementById('dz-outlet-sabana-anterior').classList.remove('has-file');
+      }
+    }
+
     function renderExclusionesOutlet(resumen) {
       const container = document.getElementById('outlet-exclusiones-alert');
       if (!resumen || resumen.length === 0) {
@@ -8276,8 +8304,11 @@
       const topeConcentracion = document.getElementById('outlet-tope-concentracion').value;
       const topeSabanaAjustada = document.getElementById('outlet-tope-sabana-ajustada').value;
 
+      const archivoSabanaAnterior = document.getElementById('input-outlet-sabana-anterior').files[0];
+
       const formData = new FormData();
       formData.append('tc_inventario', file);
+      if (archivoSabanaAnterior) formData.append('sabana_anterior', archivoSabanaAnterior);
       formData.append('generos_manual', JSON.stringify(generosSeleccionados));
       formData.append('forzados_manual', JSON.stringify(forzadosSeleccionados));
       formData.append('reparto_genero_manual', JSON.stringify(repartoSeleccionado));

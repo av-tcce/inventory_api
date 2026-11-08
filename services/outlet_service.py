@@ -79,9 +79,14 @@ GENEROS_DISPONIBLES = [
     'JUNIOR NIÑO', 'JUNIOR NIÑA',
 ]
 
-def generate_sabana_outlet(tc_content: bytes, generos_manual: list[str] = None, forzados_manual: list[dict] = None, reparto_genero_manual: list[dict] = None, tope_concentracion_sku: int = 100, tope_sabana_ajustada: int = 40):
+def generate_sabana_outlet(tc_content: bytes, sabana_anterior_content: bytes = None, generos_manual: list[str] = None, forzados_manual: list[dict] = None, reparto_genero_manual: list[dict] = None, tope_concentracion_sku: int = 100, tope_sabana_ajustada: int = 40):
     """
     Replica la lógica del notebook Sabanas_outlet.ipynb integrándola al proyecto.
+
+    sabana_anterior_content: Excel de una Sabana Outlet ya gestionada/despachada (la que este mismo
+    módulo generó en una corrida previa). Si se envía, cualquier SKU (ID+Referencia+Talla+Color) que
+    ya aparezca ahí queda excluido de esta corrida — no se le vuelve a generar necesidad, para no
+    pedir dos veces lo mismo a la misma tienda.
     """
     
     # 1. Conexiones a Bases de Datos
@@ -364,10 +369,48 @@ def generate_sabana_outlet(tc_content: bytes, generos_manual: list[str] = None, 
     mask_buzo_calido = (df['TIPO_DE_PRENDA'] == 'BUZO') & (df['CLIMA'] == 'CALIDO')
     mask_co766 = (df['ID'] == 'CO766') & (df['CLASIFICACION'].isin(['MTA-O', 'MTA-OS']))
 
+    # Exclusión por sábana anterior ya gestionada: mismo SKU (ID+Referencia+Talla+Color) que ya
+    # apareció en la corrida anterior no debe volver a pedirse en esta. El archivo de la sábana
+    # gestionada trae esta información en una hoja llamada 'SABANA'.
+    if sabana_anterior_content:
+        try:
+            df_sabana_anterior = pd.read_excel(io.BytesIO(sabana_anterior_content), sheet_name='SABANA')
+        except ValueError as exc:
+            raise ValueError(
+                f"El archivo de la sábana anterior no tiene una hoja llamada 'SABANA': {exc}"
+            ) from exc
+        except Exception as exc:
+            raise ValueError(f"No se pudo leer el archivo de la sábana anterior: {exc}") from exc
+        df_sabana_anterior.columns = [str(c).strip() for c in df_sabana_anterior.columns]
+
+        columnas_clave = ['ID', 'Referencia', 'Talla', 'Color']
+        faltantes_clave = [c for c in columnas_clave if c not in df_sabana_anterior.columns]
+        if faltantes_clave:
+            raise ValueError(
+                f"El archivo de la sábana anterior no tiene la estructura esperada. Faltan columnas: {faltantes_clave}"
+            )
+
+        for col in columnas_clave:
+            df_sabana_anterior[col] = df_sabana_anterior[col].astype(str).str.strip().str.upper()
+        skus_sabana_anterior = set(
+            zip(df_sabana_anterior['ID'], df_sabana_anterior['Referencia'], df_sabana_anterior['Talla'], df_sabana_anterior['Color'])
+        )
+
+        claves_actual = pd.Series(list(zip(
+            df['ID'].astype(str).str.strip().str.upper(),
+            df['Referencia'].astype(str).str.strip().str.upper(),
+            df['Talla'].astype(str).str.strip().str.upper(),
+            df['Color'].astype(str).str.strip().str.upper(),
+        )), index=df.index)
+        mask_sku_ya_enviado = claves_actual.isin(skus_sabana_anterior)
+    else:
+        mask_sku_ya_enviado = pd.Series(False, index=df.index)
+
     reglas_exclusion = [
         ('Chaqueta fuera de clima frío', mask_chaqueta_calido),
         ('Buzo en clima cálido', mask_buzo_calido),
         ('CO766 con clasificación MTA-O/MTA-OS', mask_co766),
+        ('SKU ya enviado en la sábana anterior', mask_sku_ya_enviado),
     ]
     resumen_exclusiones = []
     for nombre_regla, mask_regla in reglas_exclusion:
@@ -385,6 +428,7 @@ def generate_sabana_outlet(tc_content: bytes, generos_manual: list[str] = None, 
     df['NECESIDAD'] = np.where(mask_chaqueta_calido, 0, df['NECESIDAD'])
     df['NECESIDAD'] = np.where(mask_buzo_calido, 0, df['NECESIDAD'])
     df['NECESIDAD'] = np.where(mask_co766, 0, df['NECESIDAD'])
+    df['NECESIDAD'] = np.where(mask_sku_ya_enviado, 0, df['NECESIDAD'])
 
     if forzados_manual:
         # Reordenar: las filas forzadas (PRIORIDAD=9999) deben procesarse primero dentro de su

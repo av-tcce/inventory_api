@@ -794,6 +794,7 @@ def export_validacion_pedidos(
 @router.post("/sabana-outlet/generate", tags=["Sabana Outlet"])
 async def generate_sabana_outlet_endpoint(
     tc_inventario: UploadFile = File(..., description="Archivo Excel TC INVENTARIO (Hojas Cargue y Requerido)"),
+    sabana_anterior: UploadFile = File(None, description="Opcional: Excel de una Sabana Outlet ya gestionada/despachada. Cualquier SKU (ID+Referencia+Talla+Color) que ya esté ahí queda excluido de esta corrida."),
     generos_manual: str = Form("[]", description="Lista JSON de géneros a cargar manualmente. Vacío = usa la matriz de segmentación por tienda."),
     forzados_manual: str = Form("[]", description="Lista JSON de cuotas forzadas por tipo de prenda: [{id, tipo_de_prenda, porcentaje}]"),
     reparto_genero_manual: str = Form("[]", description="Lista JSON de reparto manual del SABANA entre géneros de una tienda mixta: [{id, genero, porcentaje}]"),
@@ -810,10 +811,13 @@ async def generate_sabana_outlet_endpoint(
     tope_concentracion_sku evita que una sola tienda absorba toda la disponibilidad de un SKU
     puntual; el remanente queda libre para otras tiendas elegibles de esa misma talla.
     tope_sabana_ajustada agrega la columna 'SabanaFinal Ajustada' (SabanaFinal topado a ese valor).
+    sabana_anterior excluye de esta corrida cualquier SKU que ya haya salido en esa sábana previa.
     """
     import json
     if not (tc_inventario.filename.endswith('.xlsx') or tc_inventario.filename.endswith('.xls')):
         raise HTTPException(status_code=400, detail="El archivo TC INVENTARIO debe ser un Excel.")
+    if sabana_anterior is not None and not (sabana_anterior.filename.endswith('.xlsx') or sabana_anterior.filename.endswith('.xls')):
+        raise HTTPException(status_code=400, detail="La sábana anterior debe ser un Excel.")
 
     try:
         generos_list = json.loads(generos_manual) or None
@@ -832,9 +836,11 @@ async def generate_sabana_outlet_endpoint(
 
     try:
         tc_content = await tc_inventario.read()
+        sabana_anterior_content = await sabana_anterior.read() if sabana_anterior is not None else None
 
         output, resumen_exclusiones = generate_sabana_outlet(
             tc_content,
+            sabana_anterior_content=sabana_anterior_content,
             generos_manual=generos_list,
             forzados_manual=forzados_list,
             reparto_genero_manual=reparto_genero_list,
