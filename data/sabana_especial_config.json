@@ -1,0 +1,58 @@
+{
+  "fuente_a": {
+    "hoja": "detalle de contenedores",
+    "columnas_obligatorias": ["Código de barras", "Descripción", "Cantidad", "Referencia", "Talla", "Color", "Contenedor"],
+    "columnas_opcionales": ["Nombre color", "Ubicación"]
+  },
+  "fuente_b": {
+    "hoja": "MAESTRA",
+    "fila_encabezado": 4,
+    "columnas_candidatas": {
+      "referencia": ["REFERENCIA", "REF"],
+      "clasificacion": ["CLASIF PCCION"],
+      "clasificacion_estelares": ["CLASI ESTELARES"],
+      "tipo_prenda": ["TIPO DE PRENDA"],
+      "genero": ["GENERO"],
+      "marca": ["MARCA"],
+      "sabana_outlet": ["SABANA OUTLET"]
+    },
+    "columnas_opcionales": ["sabana_outlet"]
+  },
+  "fuente_c": {
+    "formatos": ["OUTLET MIC", "OUTLET LITTLE MIC", "OUTLET MOVIES", "MIC", "LITTLE MIC", "MOVIES-W"],
+    "estado": "ACTIVA",
+    "pais": "COLOMBIA"
+  },
+  "prioridad": {
+    "formato_outlet_prefijo": "OUTLET",
+    "tiendas_ii_contiene": "UNICO",
+    "tiendas_ii_exacto": "OUTLET MAYORCA"
+  },
+  "grupo_tienda": {
+    "formato_outlet_prefijo": "OUTLET"
+  },
+  "upr": {
+    "OUTLETS_P1": 2,
+    "OUTLETS_P2": 2,
+    "ESTELARES": 2
+  },
+  "clima_tipos_prohibidos": {
+    "CALIDO": ["CHAQUETA", "BUZO"]
+  },
+  "destino": {
+    "clasificacion_estelares_valor": "MTA"
+  },
+  "notas": {
+    "texto_ignorar": ["NO TEXTIL"],
+    "sinonimos": {
+      "CONJUTO": "CONJUNTO"
+    },
+    "grupos_prenda": [
+      ["INFERIORES LARGOS", ["JOGGER", "JEAN", "PANTALON", "LEGGING"]],
+      ["INFERIORES", ["BERMUDA", "JOGGER", "JEAN", "PANTALON", "SHORT", "LEGGING", "FALDA"]],
+      ["CAMISETA ICONICA", ["CAMISETA ICONICA"]],
+      ["CAMISETA", ["CAMISETA"]],
+      ["INTERIOR", ["BOXER", "PANTY"]]
+    ]
+  }
+}

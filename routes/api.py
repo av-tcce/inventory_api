@@ -7,7 +7,11 @@ from models.schemas import (
 )
 from services.algorithm import distribuir_inventario
 from services.sabana_service import generate_sabana_mto
-from services.sabana_mto_validacion_service import cargar_para_validacion as cargar_validacion_sabana_mto, exportar_validacion as exportar_validacion_sabana_mto
+from services.sabana_mto_validacion_service import (
+    cargar_para_validacion as cargar_validacion_sabana_mto,
+    exportar_validacion as exportar_validacion_sabana_mto,
+    obtener_estado as obtener_estado_validacion_sabana_mto,
+)
 from services.unit_request_service import generate_unit_request
 from services.solicitud_unidades_service import consultar_solicitud_unidades, get_solicitud_unidades_dataframe, resumen_solicitud_unidades, resumen_solicitud_unidades_por_referencia, generar_reporte_cobertura_archivo
 from services.inv_tiendas_service import resumen_inventario_tiendas, exportar_inventario_tiendas
@@ -18,9 +22,20 @@ from services import validacion_pedidos_service
 from services.generador_solicitud_service import generar_estructura_solicitud
 from services.validacion_compromisos_service import generar_validacion_compromisos
 from services.outlet_service import generate_sabana_outlet
+from services.pt100_service import generate_sabana_pt100, construir_universo_referencias
+from services.pt100_config_service import cargar_config as cargar_config_pt100, guardar_regla_destino as guardar_regla_destino_pt100
+from services.pt100_destino_service import resumen_por_clasificacion as resumen_por_clasificacion_pt100
+from services.distribucion_producto_service import (
+    generar_plantilla_inventario_bodega, leer_inventario_bodega, calcular_distribucion_producto,
+    construir_universo_distribucion, resumen_dimensiones_desde_df, resumen_referencias_desde_df,
+)
+from services.pt100_maestra_service import leer_maestra_descuentos
 from services.devolucion_outlets import procesar_devolucion
 from services.devolucion_outlets import procesar_devolucion
 from services.agotados_service import get_necesidad_data, generate_agotados_excel
+from services.agotados_aplicativo_service import (
+    get_agotados_aplicativo_data, generate_agotados_aplicativo_excel, GRUPOS_DISPONIBLES as AGOTADOS_APLICATIVO_GRUPOS,
+)
 from services.agotados_compare_service import agotados_compare_service
 from services.clasificacion_service import get_clasificacion_data, generate_clasificacion_excel
 from services.referencias_matriculadas_service import get_referencias_matriculadas, get_referencias_matriculadas_export, get_referencias_matriculadas_summary
@@ -404,15 +419,24 @@ async def cargar_validacion_sabana_mto_endpoint(
 @router.post("/sabana-mto/validacion/exportar", tags=["Sabana MTO"])
 async def exportar_validacion_sabana_mto_endpoint(payload: Dict[str, Any] = Body(...)):
     """
-    Reconstruye el Excel de Sabana MTO excluyendo las combinaciones Referencia+Tienda
-    marcadas manualmente como "no va" durante la revisión en /sabana-mto/validacion/cargar.
+    Reconstruye el Excel de Sabana MTO quitando las combinaciones SEG+COID+REFERENCIA+TALLA+COLOR
+    marcadas manualmente como "no va", y las filas duplicadas marcadas para eliminar, durante la
+    revisión en /sabana-mto/validacion/cargar. Agrega una hoja "Auditoria" con el detalle.
     """
     token = payload.get('token')
     exclusiones = payload.get('exclusiones', [])
+    filas_a_eliminar = payload.get('filas_a_eliminar', [])
+    asignaciones = payload.get('asignaciones', [])
+    modificaciones = payload.get('modificaciones', [])
+    notas = payload.get('notas', {})
+    objetivos_resumen = payload.get('objetivos_resumen', {})
     if not token:
         raise HTTPException(status_code=400, detail="Falta el token de la sesión de validación.")
     try:
-        output = exportar_validacion_sabana_mto(token, exclusiones)
+        output = exportar_validacion_sabana_mto(
+            token, exclusiones, filas_a_eliminar=filas_a_eliminar, asignaciones=asignaciones,
+            modificaciones=modificaciones, notas=notas, objetivos_resumen=objetivos_resumen,
+        )
         headers = {
             'Content-Disposition': 'attachment; filename="Sabana_MTO_Validado.xlsx"'
         }
@@ -427,6 +451,48 @@ async def exportar_validacion_sabana_mto_endpoint(payload: Dict[str, Any] = Body
         import traceback
         print(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"Error exportando validación de Sabana MTO: {str(e)}")
+
+
+@router.post("/sabana-mto/validacion/exportar-vista", tags=["Sabana MTO"])
+async def exportar_vista_validacion_sabana_mto_endpoint(payload: Dict[str, Any] = Body(...)):
+    """
+    Etapa B ("Detalle SKU"): descarga a Excel lo que el analista tiene filtrado/visible en ese
+    momento en el navegador — no es el export final de la validación (ese es /exportar), es una
+    foto de la vista actual, tal como la mandó el frontend (ya resuelta columna por columna).
+    """
+    filas = payload.get('filas', [])
+    try:
+        df = pd.DataFrame(filas)
+        output = io.BytesIO()
+        with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+            df.to_excel(writer, sheet_name='Vista', index=False)
+        output.seek(0)
+        headers = {'Content-Disposition': 'attachment; filename="Detalle_SKU_Vista.xlsx"'}
+        return StreamingResponse(
+            output,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers=headers,
+        )
+    except Exception as e:
+        import traceback
+        print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Error generando la vista: {str(e)}")
+
+
+@router.get("/sabana-mto/validacion/estado/{token}", tags=["Sabana MTO"])
+async def estado_validacion_sabana_mto_endpoint(token: str):
+    """
+    Recupera el estado de una sesión de validación ya cargada (sin volver a subir el Excel),
+    usado para restaurar la vista tras recargar la página mientras la caché del servidor viva.
+    """
+    try:
+        return obtener_estado_validacion_sabana_mto(token)
+    except ValueError as ve:
+        raise HTTPException(status_code=410, detail=str(ve))
+    except Exception as e:
+        import traceback
+        print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Error recuperando la sesión de validación: {str(e)}")
 
 
 @router.post("/unit-request/generate", tags=["Solicitud de Unidades"])
@@ -872,6 +938,292 @@ async def generate_sabana_outlet_endpoint(
         raise HTTPException(status_code=500, detail=f"Error generando Sabana Outlet: {str(e)}")
 
 
+@router.get("/sabana-pt100/config", tags=["Sabana PT100"])
+async def obtener_config_pt100():
+    """Regla de destino actual, grupos de tienda y reglas de negocio configurables."""
+    return cargar_config_pt100()
+
+
+@router.post("/sabana-pt100/config/regla-destino", tags=["Sabana PT100"])
+async def guardar_regla_destino_endpoint(regla_destino: Dict[str, str] = Body(...)):
+    """Guarda `regla_destino` (clasificación -> ESTELARES/OUTLETS/AMBOS/NO VA) como la regla por defecto."""
+    valores_invalidos = {v for v in regla_destino.values() if v not in ("ESTELARES", "OUTLETS", "AMBOS", "NO VA")}
+    if valores_invalidos:
+        raise HTTPException(status_code=400, detail=f"Destinos inválidos: {sorted(valores_invalidos)}")
+    guardar_regla_destino_pt100(regla_destino)
+    return {"ok": True}
+
+
+@router.post("/sabana-pt100/validar-archivos", tags=["Sabana PT100"])
+async def validar_archivos_pt100(
+    archivo_logistica: UploadFile = File(..., description="Archivo de logística (.xlsx, hoja 'detalle de contenedores')"),
+    maestra_descuentos: UploadFile = File(..., description="Maestra de Descuentos (.xlsb en producción; también se acepta .xlsx/.xls, hoja 'Maestra')"),
+):
+    """
+    Valida ambos archivos y cruza referencias, sin generar la distribución todavía. Devuelve el
+    resumen de logística, la tabla de clasificaciones presentes con el destino que les asignaría
+    la regla actual, y las alertas de datos (duplicados en la Maestra, referencias no
+    encontradas, clasificaciones nuevas sin destino).
+    """
+    if not archivo_logistica.filename.endswith(('.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="El archivo de logística debe ser un Excel.")
+    if not maestra_descuentos.filename.endswith(('.xlsb', '.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="La Maestra de Descuentos debe ser un .xlsb, .xlsx o .xls.")
+
+    try:
+        logistica_content = await archivo_logistica.read()
+        maestra_content = await maestra_descuentos.read()
+
+        config = cargar_config_pt100()
+        universo = construir_universo_referencias(logistica_content, maestra_content, config, maestra_filename=maestra_descuentos.filename)
+        df_con_destino = universo["df_con_destino"]
+
+        return {
+            "resumen_logistica": universo["resumen_logistica"],
+            "resumen_por_clasificacion": resumen_por_clasificacion_pt100(df_con_destino, config["regla_destino"]),
+            "alertas_maestra": universo["alertas_maestra"],
+            "clasificaciones_nuevas": universo["clasificaciones_nuevas"],
+            "referencias_no_encontradas": int(universo["df_no_encontradas"]["Referencia"].nunique()) if not universo["df_no_encontradas"].empty else 0,
+            "unidades_no_encontradas": int(universo["df_no_encontradas"]["Cantidad"].sum()) if not universo["df_no_encontradas"].empty else 0,
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        import traceback
+        print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Error validando archivos de Sábana PT100: {str(e)}")
+
+
+@router.post("/sabana-pt100/generate", tags=["Sabana PT100"])
+async def generate_sabana_pt100_endpoint(
+    archivo_logistica: UploadFile = File(..., description="Archivo de logística (.xlsx, hoja 'detalle de contenedores')"),
+    maestra_descuentos: UploadFile = File(..., description="Maestra de Descuentos (.xlsb en producción; también se acepta .xlsx/.xls, hoja 'Maestra')"),
+    tiendas_destino: str = Form("TODAS", description="'TODAS' o 'PUNTUALES'"),
+    tiendas_puntuales: str = Form("[]", description="Lista JSON de códigos de tienda, solo si tiendas_destino='PUNTUALES'"),
+    porcentaje_estelar_en_mixto: float = Form(None, description="% de participación de producto ESTELARES en outlets mixtos. Vacío = usa el valor configurado por defecto."),
+    dias_venta: int = Form(31, description="Días de venta considerados para la necesidad por venta."),
+    tope_concentracion_sku: int = Form(0, description="Máximo de unidades de un mismo SKU que una sola tienda puede recibir. 0 = sin tope."),
+    tope_total_tienda: float = Form(0, description="Techo total de unidades que puede recibir una tienda en esta corrida. 0 = sin tope."),
+    regla_destino_override: str = Form("{}", description="JSON {clasificación: destino} para usar solo en esta corrida, sin guardarla como regla por defecto."),
+    zonas_seleccionadas: str = Form(..., description="Lista JSON de zonas de bodega a usar como disponible (p. ej. [\"PT100\"]); el archivo puede traer varias zonas."),
+):
+    """Genera la distribución completa de Sábana PT100 (Pasada 1 por venta + Pasada 2 de sobrante)."""
+    import json
+    if not archivo_logistica.filename.endswith(('.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="El archivo de logística debe ser un Excel.")
+    if not maestra_descuentos.filename.endswith(('.xlsb', '.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="La Maestra de Descuentos debe ser un .xlsb, .xlsx o .xls.")
+    if tiendas_destino not in ("TODAS", "PUNTUALES"):
+        raise HTTPException(status_code=400, detail="tiendas_destino debe ser 'TODAS' o 'PUNTUALES'.")
+
+    try:
+        tiendas_puntuales_list = json.loads(tiendas_puntuales) or None
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="tiendas_puntuales debe ser una lista JSON válida.")
+    try:
+        regla_destino_override_dict = json.loads(regla_destino_override) or None
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="regla_destino_override debe ser un objeto JSON válido.")
+    try:
+        zonas_seleccionadas_list = json.loads(zonas_seleccionadas) or None
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="zonas_seleccionadas debe ser una lista JSON válida.")
+    if not zonas_seleccionadas_list:
+        raise HTTPException(status_code=400, detail="Selecciona de qué zona(s) de bodega tomar el disponible.")
+
+    try:
+        logistica_content = await archivo_logistica.read()
+        maestra_content = await maestra_descuentos.read()
+
+        output, resumen_exclusiones, resumen_pantalla = generate_sabana_pt100(
+            logistica_content=logistica_content,
+            maestra_content=maestra_content,
+            tiendas_destino=tiendas_destino,
+            tiendas_puntuales=tiendas_puntuales_list,
+            porcentaje_estelar_en_mixto=porcentaje_estelar_en_mixto,
+            dias_venta=dias_venta,
+            tope_concentracion_sku=tope_concentracion_sku if tope_concentracion_sku else None,
+            tope_total_tienda=tope_total_tienda if tope_total_tienda else None,
+            regla_destino_override=regla_destino_override_dict,
+            maestra_filename=maestra_descuentos.filename,
+            zonas_seleccionadas=zonas_seleccionadas_list,
+        )
+
+        fecha_hoy = datetime.now().strftime("%d-%m-%Y")
+        filename = f"Sabana_PT100_{fecha_hoy}.xlsx"
+
+        headers = {
+            'Content-Disposition': f'attachment; filename="{filename}"',
+            'X-Exclusiones-Resumen': json.dumps(resumen_exclusiones, ensure_ascii=True),
+            'X-Resumen-Pantalla': json.dumps(resumen_pantalla, ensure_ascii=True),
+            'Access-Control-Expose-Headers': 'X-Exclusiones-Resumen, X-Resumen-Pantalla',
+        }
+
+        return StreamingResponse(
+            output,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers=headers
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        import traceback
+        print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Error generando Sábana PT100: {str(e)}")
+
+
+@router.get("/distribucion-producto/template", tags=["Distribucion Producto"])
+def descargar_template_inventario_bodega():
+    """Descarga la plantilla de la Sábana de inventario en bodega, con los encabezados exactos
+    que espera /distribucion-producto/validar-inventario."""
+    output = generar_plantilla_inventario_bodega()
+    headers = {
+        'Content-Disposition': 'attachment; filename="plantilla_inventario_bodega.xlsx"'
+    }
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers=headers,
+    )
+
+
+@router.post("/distribucion-producto/validar-inventario", tags=["Distribucion Producto"])
+async def validar_inventario_bodega(
+    archivo_inventario: UploadFile = File(..., description="Sábana de inventario en bodega (.xlsx, hoja 'Sheet1')"),
+    maestra_descuentos: UploadFile = File(..., description="Maestra de Descuentos (.xlsb en producción; también se acepta .xlsx/.xls, hoja 'Maestra')"),
+):
+    """
+    Valida el inventario de bodega y lo cruza por Referencia con la Maestra de Descuentos, sin
+    calcular todavía la distribución. Devuelve el resumen del inventario, las referencias no
+    encontradas en la Maestra y las alertas de datos de la Maestra.
+    """
+    if not archivo_inventario.filename.endswith(('.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="El archivo de inventario de bodega debe ser un Excel.")
+    if not maestra_descuentos.filename.endswith(('.xlsb', '.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="La Maestra de Descuentos debe ser un .xlsb, .xlsx o .xls.")
+
+    try:
+        inventario_content = await archivo_inventario.read()
+        maestra_content = await maestra_descuentos.read()
+
+        universo = construir_universo_distribucion(inventario_content, maestra_content, maestra_descuentos.filename)
+        resultado_inventario = universo["resultado_inventario"]
+        resultado_maestra = universo["resultado_maestra"]
+        df_no_encontradas = universo["df_no_encontradas"]
+        dimensiones = resumen_dimensiones_desde_df(universo["df"])
+        referencias_disponibles = resumen_referencias_desde_df(universo["df"])
+
+        return {
+            "resumen_inventario": resultado_inventario["resumen"],
+            "alertas_maestra": resultado_maestra["alertas"],
+            "referencias_no_encontradas": int(df_no_encontradas["Referencia"].nunique()) if not df_no_encontradas.empty else 0,
+            "unidades_no_encontradas": int(df_no_encontradas["Cant. disponible"].sum()) if not df_no_encontradas.empty else 0,
+            "generos_disponibles": dimensiones["generos"],
+            "tipos_prenda_disponibles": dimensiones["tipos_prenda"],
+            "clasif_pccion_disponibles": dimensiones["clasif_pccion"],
+            "clasif_estelares_disponibles": dimensiones["clasif_estelares"],
+            "tallas_disponibles": dimensiones["tallas"],
+            "referencias_disponibles": referencias_disponibles,
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        import traceback
+        print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Error validando inventario de bodega: {str(e)}")
+
+
+@router.post("/distribucion-producto/generate", tags=["Distribucion Producto"])
+async def generate_distribucion_producto_endpoint(
+    archivo_inventario: UploadFile = File(..., description="Sábana de inventario en bodega (.xlsx, hoja 'Sheet1')"),
+    maestra_descuentos: UploadFile = File(..., description="Maestra de Descuentos (.xlsb en producción; también se acepta .xlsx/.xls, hoja 'Maestra')"),
+    tope_por_sku: int = Form(0, description="Máximo de unidades a autorizar de un mismo SKU. 0 = sin tope."),
+    tope_por_tipo_prenda: int = Form(0, description="Máximo de unidades a autorizar por tipo de prenda. 0 = sin tope."),
+    tope_por_genero: int = Form(0, description="Máximo de unidades a autorizar por género. 0 = sin tope."),
+    tope_total: int = Form(0, description="Máximo de unidades a autorizar en total. 0 = sin tope."),
+    sabana_anterior: UploadFile = File(None, description="Opcional: Excel de una Sábana de Distribución de Producto ya generada. Cualquier SKU (Referencia+Color+Talla) ya autorizado ahí se excluye de esta corrida."),
+    generos_seleccionados: str = Form("[]", description="Lista JSON de géneros a incluir. [] = todos."),
+    tipos_prenda_seleccionados: str = Form("[]", description="Lista JSON de tipos de prenda a incluir. [] = todos."),
+    referencias_seleccionadas: str = Form("[]", description="Lista JSON de referencias a incluir. [] = todas."),
+    clasif_pccion_seleccionados: str = Form("[]", description="Lista JSON de valores de CLASIF PCCION a incluir. [] = todos."),
+    clasif_estelares_seleccionados: str = Form("[]", description="Lista JSON de valores de CLASI ESTELARES a incluir. [] = todos."),
+    tallas_seleccionadas: str = Form("[]", description="Lista JSON de tallas a incluir. [] = todas."),
+    tolerancia_tallas_faltantes: str = Form("", description="Máximo de tallas sin autorizar que se toleran por Referencia (puede ser 0). Vacío = no validar curva de tallas."),
+):
+    """
+    Genera la Sábana de distribución de producto: cuánto autorizar de cada SKU del inventario de
+    bodega, aplicando los topes en orden SKU -> tipo de prenda -> género -> total (cada uno
+    recorta sobre el resultado del anterior).
+    """
+    import json
+    if not archivo_inventario.filename.endswith(('.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="El archivo de inventario de bodega debe ser un Excel.")
+    if not maestra_descuentos.filename.endswith(('.xlsb', '.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="La Maestra de Descuentos debe ser un .xlsb, .xlsx o .xls.")
+    if sabana_anterior is not None and not sabana_anterior.filename.endswith(('.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="La sábana anterior debe ser un Excel.")
+    try:
+        generos_seleccionados_list = json.loads(generos_seleccionados) or None
+        tipos_prenda_seleccionados_list = json.loads(tipos_prenda_seleccionados) or None
+        referencias_seleccionadas_list = json.loads(referencias_seleccionadas) or None
+        clasif_pccion_seleccionados_list = json.loads(clasif_pccion_seleccionados) or None
+        clasif_estelares_seleccionados_list = json.loads(clasif_estelares_seleccionados) or None
+        tallas_seleccionadas_list = json.loads(tallas_seleccionadas) or None
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Los parámetros de selección deben ser listas JSON válidas.")
+
+    tolerancia_tallas_faltantes_valor = None
+    if tolerancia_tallas_faltantes.strip() != "":
+        try:
+            tolerancia_tallas_faltantes_valor = int(tolerancia_tallas_faltantes)
+            if tolerancia_tallas_faltantes_valor < 0:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(status_code=400, detail="tolerancia_tallas_faltantes debe ser un número entero >= 0.")
+
+    try:
+        inventario_content = await archivo_inventario.read()
+        maestra_content = await maestra_descuentos.read()
+        sabana_anterior_content = await sabana_anterior.read() if sabana_anterior is not None else None
+
+        resultado = calcular_distribucion_producto(
+            inventario_content=inventario_content,
+            maestra_content=maestra_content,
+            tope_por_sku=tope_por_sku if tope_por_sku else None,
+            tope_por_tipo_prenda=tope_por_tipo_prenda if tope_por_tipo_prenda else None,
+            tope_por_genero=tope_por_genero if tope_por_genero else None,
+            tope_total=tope_total if tope_total else None,
+            maestra_filename=maestra_descuentos.filename,
+            sabana_anterior_content=sabana_anterior_content,
+            generos_seleccionados=generos_seleccionados_list,
+            tipos_prenda_seleccionados=tipos_prenda_seleccionados_list,
+            referencias_seleccionadas=referencias_seleccionadas_list,
+            clasif_pccion_seleccionados=clasif_pccion_seleccionados_list,
+            clasif_estelares_seleccionados=clasif_estelares_seleccionados_list,
+            tallas_seleccionadas=tallas_seleccionadas_list,
+            tolerancia_tallas_faltantes=tolerancia_tallas_faltantes_valor,
+        )
+
+        fecha_hoy = datetime.now().strftime("%d-%m-%Y")
+        filename = f"Distribucion_Producto_{fecha_hoy}.xlsx"
+        headers = {
+            'Content-Disposition': f'attachment; filename="{filename}"',
+            'X-Resumen-Pantalla': json.dumps(resultado["resumen"], ensure_ascii=True),
+            'Access-Control-Expose-Headers': 'X-Resumen-Pantalla',
+        }
+        return StreamingResponse(
+            resultado["output"],
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers=headers,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        import traceback
+        print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Error generando Distribución de Producto: {str(e)}")
+
+
 @router.post("/procesar-devolucion", tags=["Devolucion Outlets"])
 async def procesar_devolucion_endpoint(
     file: UploadFile = File(..., description="Archivo Excel de inventario"),
@@ -972,6 +1324,55 @@ def export_agotados(fecha: str, formatos: str = None, grupos: str = None, tipo: 
             'Content-Disposition': f'attachment; filename="{filename}"'
         }
         
+        return StreamingResponse(
+            output,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers=headers
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/agotados-aplicativo/grupos", tags=["Gestión de Agotados Aplicativo"])
+def get_agotados_aplicativo_grupos():
+    """Lista de valores de GRUPO disponibles para el filtro (desplegable multiselección)."""
+    return {"grupos": AGOTADOS_APLICATIVO_GRUPOS}
+
+
+@router.get("/agotados-aplicativo/report", tags=["Gestión de Agotados Aplicativo"])
+def get_agotados_aplicativo_report(fecha: str, grupos: str = None):
+    """
+    Retorna PAIS, REFERENCIA, CODALMACEN, TOP_TIENDA, TOP_SEMANAL, CLASIFICACION_PROCESADA de
+    tblAgotados para la fecha dada, sin duplicados por (CODALMACEN, REFERENCIA). PAIS='COLOMBIA'
+    queda fijo en el query. Limitado a los primeros 1000 registros para la vista previa.
+    """
+    import json
+    try:
+        grupos_list = json.loads(grupos) if grupos else None
+        df = get_agotados_aplicativo_data(fecha, grupos_list)
+        total_rows = len(df)
+        data = df.head(1000).to_dict(orient="records")
+        return {"total": total_rows, "data": data}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/agotados-aplicativo/export", tags=["Gestión de Agotados Aplicativo"])
+def export_agotados_aplicativo(fecha: str, grupos: str = None):
+    """Genera y descarga el Excel completo (sin límite de 1000 filas)."""
+    import json
+    try:
+        grupos_list = json.loads(grupos) if grupos else None
+        df = get_agotados_aplicativo_data(fecha, grupos_list)
+        if df.empty:
+            raise HTTPException(status_code=404, detail="No se encontraron datos para la fecha seleccionada.")
+
+        output = generate_agotados_aplicativo_excel(df)
+        filename = f"Gestion_Agotados_Aplicativo_{fecha}.xlsx"
+        headers = {'Content-Disposition': f'attachment; filename="{filename}"'}
+
         return StreamingResponse(
             output,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

@@ -1,0 +1,63 @@
+/*
+  Tema gris oscuro — Procesos BI (MIC).
+  Fuente única de verdad para todos los colores. Las variables VIEJAS (--primary, --text-main,
+  --border, etc.) se mantienen como ALIAS de los tokens nuevos para que los ~1,475 estilos
+  inline ya existentes en index.html hereden el tema oscuro sin tener que tocarlos uno por uno.
+  Este archivo se enlaza DESPUÉS del <style> inline de index.html, así que sus reglas ganan
+  en empates de especificidad (mismo selector) por orden de aparición.
+*/
+
+:root {
+  /* Tokens nuevos del tema */
+  --bg-menu: #141619;
+  --bg-topbar: #1F2227;
+  --bg-app: #2B2F36;
+  --surface: #353A42;
+  --surface-2: #40464F;
+  --border: #4A515B;
+  --border-strong: #5A626D;
+  --text: #F2F4F7;
+  --text-2: #B4BBC6;
+  --text-menu: #C9CED6;
+  --menu-hover: #24272C;
+  --accent: #C8102E; /* PROVISIONAL: color de marca MIC, cámbialo aquí cuando tengas el definitivo */
+  --accent-soft: color-mix(in srgb, var(--accent) 20%, transparent);
+  --ok-bg: #1F3A2A;
+  --ok-text: #7FD6A0;
+  --ok-dot: #1E8A4C;
+  --radius: 10px;
+  --radius-lg-shell: 14px;
+
+  /* Clima de tienda (Validación Sabana MTO): colores dedicados, elegidos para ≥4.5:1 de
+     contraste como texto sobre los fondos oscuros de este tema (--bg-app, --surface). */
+  --clima-calido: #F59E0B;
+  --clima-intermedio: #34D399;
+  --clima-frio: #60A5FA;
+
+  /* ── Alias de las variables viejas → tokens nuevos ──
+     Todo lo que ya existía en index.html referenciando estos nombres se re-tematiza solo. */
+  --bg: var(--bg-app);
+  --surface-strong: var(--surface);
+  --sidebar-bg: var(--bg-menu);
+  --sidebar-border: var(--border);
+  --primary: var(--accent);
+  --primary-light: color-mix(in srgb, var(--accent) 70%, white);
+  --secondary: #5B9BD5; /* acento secundario neutro para focos/links que no deben ser el color de marca */
+  --success: #1E8A4C;
+  --warning: #D97706;
+  --danger: #E5484D;
+  --text-main: var(--text);
+  --text-muted: var(--text-2);
+  --surface-shadow: rgba(0, 0, 0, 0.45);
+  /* --radius-lg y --radius-md se mantienen con sus valores originales (20px/12px): son
+     redondeos de tarjetas dentro de cada módulo, no del shell, y no hacía falta cambiarlos. */
+}
+
+/* Fondo base de la página: body debe pintar su propio fondo (nunca transparente) */
+body {
+  background-color: var(--bg-app) !important;
+  background-image: none !important;
+}
+
+/* El color de marca es la ÚNICA pincelada de acento fuerte: módulo activo del menú,
+   paso en curso del stepper, botón primario y logo. Todo lo demás usa neutros. */

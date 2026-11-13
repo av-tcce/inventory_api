@@ -1,0 +1,16 @@
+[
+  {
+    "regla": "Chaqueta fuera de clima frío",
+    "filas": 1,
+    "unidades_excluidas": 5.0,
+    "tiendas": 1,
+    "referencias": 1
+  },
+  {
+    "regla": "Buzo en clima cálido",
+    "filas": 1,
+    "unidades_excluidas": 5.0,
+    "tiendas": 1,
+    "referencias": 1
+  }
+]

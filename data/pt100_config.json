@@ -1,0 +1,66 @@
+{
+  "grupos_tienda": {
+    "formatos_estelares": [
+      "MIC",
+      "LITTLE MIC",
+      "MOVIES-W"
+    ],
+    "formato_outlets_contiene": "OUTLET",
+    "formato2_100_contiene": "100%",
+    "formato2_mixto_contiene": "MIXTO",
+    "tratamiento_formato2_ambiguo": "OUTLET_100"
+  },
+  "regla_destino": {
+    "EVACUACION OUTLET": "OUTLETS",
+    "FIN DE CICLO AGOSTO": "OUTLETS",
+    "FIN DE CICLO JULIO": "OUTLETS",
+    "FIN DE CICLO JUNIO": "OUTLETS",
+    "FIN DE CICLO NOVIEMBRE": "AMBOS",
+    "FIN DE CICLO OCTUBRE": "OUTLETS",
+    "FIN DE CICLO SEPTIEMBRE": "OUTLETS",
+    "MTA": "ESTELARES",
+    "MTA-O": "OUTLETS",
+    "MTA-O 2026": "OUTLETS",
+    "MTA-R": "OUTLETS",
+    "REF FUERA DE CICLO": "OUTLETS",
+    "CANCELADA": "OUTLETS",
+    "MTO 2026": "ESTELARES",
+    "MTO 2027": "ESTELARES",
+    "REFUERZO PAISES": "NO VA",
+    "BAZAR": "NO VA"
+  },
+  "reglas_negocio": {
+    "tiendas_especiales": [
+      "CO570",
+      "CO571",
+      "CO574",
+      "CO584",
+      "CO746",
+      "CO889",
+      "CO903",
+      "CO105",
+      "CO108",
+      "CO111",
+      "CO112",
+      "CO117",
+      "CO153",
+      "CO423",
+      "CO710",
+      "CO744",
+      "CO754",
+      "CO890"
+    ],
+    "colchon_estandar": 5,
+    "colchon_especial": 10,
+    "tienda_siempre_primero": "CO571",
+    "excluir_chaqueta_fuera_de_frio": true,
+    "excluir_buzo_en_calido": true,
+    "tienda_restringida_clasificaciones": {
+      "CO766": [
+        "MTA-O",
+        "MTA-OS"
+      ]
+    }
+  },
+  "porcentaje_estelar_en_mixto_default": 50
+}

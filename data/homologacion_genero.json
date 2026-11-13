@@ -1,0 +1,11 @@
+{
+  "homologacion": {
+    "BEBE-CDORES": ["BEBE NIÑO", "BEBE NIÑA", "CAMINADOR NIÑO", "CAMINADOR NIÑA"],
+    "KIDS": ["NIÑO", "NIÑA"],
+    "BEBE-CDORES-KIDS": ["BEBE NIÑO", "BEBE NIÑA", "CAMINADOR NIÑO", "CAMINADOR NIÑA", "NIÑO", "NIÑA"],
+    "CDORES-KIDS": ["CAMINADOR NIÑO", "CAMINADOR NIÑA", "NIÑO", "NIÑA"],
+    "KIDS-ADULTO": ["NIÑO", "NIÑA", "HOMBRE", "MUJER"],
+    "ADULTO": ["HOMBRE", "MUJER"]
+  },
+  "agregadas": []
+}
