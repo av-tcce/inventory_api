@@ -8,6 +8,7 @@ from config import settings
 from services.sabana_shared import (
     normalizar_texto_series as _normalize_text_series,
     leer_hoja_con_encabezado_dinamico as _leer_hoja_con_encabezado_dinamico,
+    resolver_nombre_hoja as _resolver_nombre_hoja,
     obtener_compromisos,
     obtener_inventario_tiendas,
     obtener_tiendas_master,
@@ -19,11 +20,26 @@ from services.sabana_shared import (
 
 
 def load_tc_inventory_sheets(tc_content: bytes):
-    """Carga y valida las hojas Cargue y Requerido del Excel TC INVENTARIO."""
+    """Carga y valida las hojas Cargue y Requerido del Excel TC INVENTARIO. Si el archivo (que
+    sube el usuario) no trae una hoja llamada 'Cargue' y/o 'Requerido', se usa la primera hoja
+    del libro para la que falte — evitando asignar la misma hoja a ambas cuando ninguna de las
+    dos coincide por nombre, para no perder una de las dos hojas por completo."""
     tc_file = io.BytesIO(tc_content)
     try:
-        cargue_df = pd.read_excel(tc_file, sheet_name='Cargue', header=8)
-        requerido_df = pd.read_excel(tc_file, sheet_name='Requerido', header=7)
+        nombres_hoja = pd.ExcelFile(tc_file).sheet_names
+    except Exception:
+        nombres_hoja = []
+    tc_file.seek(0)
+
+    hoja_cargue = 'Cargue' if 'Cargue' in nombres_hoja else (nombres_hoja[0] if nombres_hoja else 'Cargue')
+    hoja_requerido = 'Requerido' if 'Requerido' in nombres_hoja else next(
+        (n for n in nombres_hoja if n != hoja_cargue), nombres_hoja[0] if nombres_hoja else 'Requerido'
+    )
+
+    try:
+        cargue_df = pd.read_excel(tc_file, sheet_name=hoja_cargue, header=8)
+        tc_file.seek(0)
+        requerido_df = pd.read_excel(tc_file, sheet_name=hoja_requerido, header=7)
     except ValueError as exc:
         raise ValueError(f"El archivo TC INVENTARIO no tiene las hojas esperadas: {exc}") from exc
 
@@ -282,10 +298,12 @@ def generate_sabana_outlet(tc_content: bytes, sabana_anterior_content: bytes = N
 
     # Exclusión por sábana anterior ya gestionada: mismo SKU (ID+Referencia+Talla+Color) que ya
     # apareció en la corrida anterior no debe volver a pedirse en esta. El archivo de la sábana
-    # gestionada trae esta información en una hoja llamada 'SABANA'.
+    # gestionada trae esta información en una hoja llamada 'SABANA'; si no la trae (el usuario
+    # sube este archivo, puede nombrar la hoja distinto), se usa la primera hoja del libro.
     if sabana_anterior_content:
+        hoja_sabana_anterior = _resolver_nombre_hoja(sabana_anterior_content, 'SABANA')
         try:
-            df_sabana_anterior = pd.read_excel(io.BytesIO(sabana_anterior_content), sheet_name='SABANA')
+            df_sabana_anterior = pd.read_excel(io.BytesIO(sabana_anterior_content), sheet_name=hoja_sabana_anterior)
         except ValueError as exc:
             raise ValueError(
                 f"El archivo de la sábana anterior no tiene una hoja llamada 'SABANA': {exc}"

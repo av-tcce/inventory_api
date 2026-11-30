@@ -1,0 +1,17 @@
+{
+  "meta_agotados_pct": 7.0,
+  "cache_ttl_segundos": 900,
+  "cobertura_semanas": {
+    "rojo_max": 4,
+    "ambar_max": 8,
+    "verde_max": 14
+  },
+  "ventas_dias_max": 60,
+  "ventas_semanas_cobertura": 4,
+  "ventas_tienda_minimo_ruido": 10,
+  "estados_tienda_activa": ["ACTIVA"],
+  "grupo_portafolio": ["TEXTIL"],
+  "clasificacion_procesada_valida": ["MTA", "MTA-C", "MTA-O", "MTO-M"],
+  "pais": "COLOMBIA",
+  "semana_inicia_lunes": true
+}

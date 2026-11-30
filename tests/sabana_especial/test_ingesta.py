@@ -105,6 +105,17 @@ def test_leer_fuente_b_hoja_insensible_a_mayusculas():
     assert resultado["df_maestra"]["referencia"].iloc[0] == "R1"
 
 
+def test_leer_fuente_b_usa_primera_hoja_si_ninguna_se_llama_maestra():
+    limpiar_cache_fuente_b()
+    contenido = _xlsb_simulado_como_xlsx(
+        3, ["REF", "MARCA", "GENERO", "TIPO DE PRENDA", "CLASIF PCCION", "CLASI ESTELARES"],
+        [["R1", "M1", "MUJER", "CAMISA", "P1", "MTA"]],
+        hoja="Hoja1",
+    )
+    resultado = leer_fuente_b(contenido, CONFIG)
+    assert resultado["df_maestra"]["referencia"].iloc[0] == "R1"
+
+
 def test_leer_fuente_b_referencia_duplicada_con_datos_distintos_genera_alerta():
     limpiar_cache_fuente_b()
     contenido = _xlsb_simulado_como_xlsx(

@@ -10,7 +10,7 @@ import math
 
 import pandas as pd
 
-from services.sabana_shared import normalizar_texto_series
+from services.sabana_shared import normalizar_texto_series, resolver_nombre_hoja
 from services.pt100_maestra_service import leer_maestra_descuentos
 
 HOJA = "Sheet1"
@@ -50,9 +50,13 @@ def leer_inventario_bodega(contenido: bytes) -> dict:
 
     Cant. disponible ya es, según confirmó el usuario, lo que se puede asignar (no se le resta
     Cant. comprometida); Cant. comprometida se conserva solo informativamente.
+
+    Si el archivo no tiene una hoja llamada "Sheet1", se usa la primera hoja del libro en su
+    lugar (el usuario sube este archivo, puede traer la hoja correcta con otro nombre).
     """
+    hoja = resolver_nombre_hoja(contenido, HOJA)
     try:
-        df = pd.read_excel(io.BytesIO(contenido), sheet_name=HOJA, dtype=str)
+        df = pd.read_excel(io.BytesIO(contenido), sheet_name=hoja, dtype=str)
     except ValueError as exc:
         raise ValueError(
             f"El archivo de inventario de bodega no tiene una hoja llamada '{HOJA}': {exc}"
@@ -62,7 +66,7 @@ def leer_inventario_bodega(contenido: bytes) -> dict:
     faltantes = [c for c in COLUMNAS_OBLIGATORIAS if c not in columnas_presentes]
     if faltantes:
         raise ValueError(
-            f"La hoja '{HOJA}' del archivo de inventario de bodega no tiene la estructura "
+            f"La hoja '{hoja}' del archivo de inventario de bodega no tiene la estructura "
             f"esperada. Faltan columnas obligatorias: {faltantes}"
         )
 
@@ -168,15 +172,62 @@ def _asignar_tope_total_completando_referencias(df: pd.DataFrame, col_valor: str
     return resultado.where(mask_incluida, 0)
 
 
+def _aplicar_tolerancia_curva_tallas(df: pd.DataFrame, tolerancia_tallas_faltantes: int) -> tuple:
+    """La curva "completa" de una Referencia se infiere por Tipo de Prenda + Género (el conjunto
+    de tallas que aparece en TODO `df` para esa combinación), no con las tallas que trae la
+    propia Referencia — el archivo de bodega únicamente lista SKUs con stock disponible, así que
+    una Referencia con, p. ej., solo 1 de 4 tallas típicas de "PIJAMA NIÑO" en bodega no debe
+    tratarse como si su curva completa fuera de 1 talla (eso dejaría pasar siempre a cualquier
+    referencia con pocas tallas en bodega, sin importar la tolerancia pedida).
+
+    Si la cantidad de tallas de esa curva que terminaron con Autorizado = 0 (incluidas las que ni
+    siquiera aparecen en bodega para esta Referencia) supera `tolerancia_tallas_faltantes`, la
+    Referencia completa se excluye (Autorizado = 0 en TODAS sus tallas, nunca a medias).
+
+    `df` debe tener las columnas Referencia/TIPO_DE_PRENDA/GENERO/Talla/Autorizado. Devuelve
+    (df con Autorizado ya ajustado, df_curva_incompleta, recorte_curva_incompleta)."""
+    if tolerancia_tallas_faltantes is None or df.empty:
+        return df, df.iloc[0:0].copy(), 0
+
+    df_cat = df.assign(_categoria=list(zip(df["TIPO_DE_PRENDA"], df["GENERO"])))
+    curva_por_categoria = df_cat.groupby("_categoria")["Talla"].apply(set).to_dict()
+    tallas_totales_por_ref = (
+        df_cat.drop_duplicates("Referencia")
+        .set_index("Referencia")["_categoria"]
+        .map(lambda c: len(curva_por_categoria.get(c, set())))
+    )
+
+    por_talla = df.groupby(["Referencia", "Talla"])["Autorizado"].sum().reset_index()
+    tallas_autorizadas_por_ref = (
+        por_talla[por_talla["Autorizado"] > 0].groupby("Referencia")["Talla"].nunique()
+    )
+
+    conteo = pd.DataFrame({"tallas_totales": tallas_totales_por_ref}).reset_index()
+    conteo["tallas_autorizadas"] = conteo["Referencia"].map(tallas_autorizadas_por_ref).fillna(0).astype(int)
+    conteo["tallas_faltantes"] = conteo["tallas_totales"] - conteo["tallas_autorizadas"]
+
+    referencias_excluir = set(conteo.loc[conteo["tallas_faltantes"] > tolerancia_tallas_faltantes, "Referencia"])
+    mask_curva_incompleta = df["Referencia"].isin(referencias_excluir)
+    df_curva_incompleta = df[mask_curva_incompleta].copy()  # Autorizado todavía sin zanjar: lo que se iba a autorizar
+    recorte_curva_incompleta = int(df_curva_incompleta["Autorizado"].sum())
+    df = df.copy()
+    df.loc[mask_curva_incompleta, "Autorizado"] = 0
+    return df, df_curva_incompleta, recorte_curva_incompleta
+
+
 def leer_sabana_anterior(contenido: bytes) -> set:
     """
     Lee la hoja "Distribucion" de una Sábana de Distribución de Producto ya generada (este mismo
     archivo de salida: Referencia, Talla, Color, Unidades) y devuelve el conjunto de SKUs
     (Referencia+Talla+Color) con Unidades > 0 — los que ya se autorizaron en una corrida anterior
     y no deben volver a autorizarse en esta.
+
+    Si el archivo no tiene una hoja llamada "Distribucion", se usa la primera hoja del libro en
+    su lugar (el usuario sube este archivo, puede traer la hoja correcta con otro nombre).
     """
+    hoja = resolver_nombre_hoja(contenido, "Distribucion")
     try:
-        df = pd.read_excel(io.BytesIO(contenido), sheet_name="Distribucion")
+        df = pd.read_excel(io.BytesIO(contenido), sheet_name=hoja)
     except ValueError as exc:
         raise ValueError(
             f"El archivo de la sábana anterior no tiene una hoja llamada 'Distribucion': {exc}"
@@ -216,6 +267,7 @@ def construir_universo_distribucion(inventario_content: bytes, maestra_content: 
         "CLASI ESTELARES": "CLASIF_ESTELARES",
         "CLASIF PCCION": "CLASIF_PCCION",
         "TIPO DE PRENDA": "TIPO_DE_PRENDA",
+        "SABANA OUTLET": "SABANA_OUTLET",
     })
 
     mask_no_encontrada = df_cruce["REF"].isna()
@@ -245,29 +297,34 @@ def _resumen_por_columna(df: pd.DataFrame, col: str) -> list:
 
 def resumen_dimensiones_desde_df(df: pd.DataFrame) -> dict:
     """Valores presentes en `df` por género, tipo de prenda, las dos clasificaciones de la
-    Maestra (Pccion y Estelares) y talla, cada uno con sus unidades y referencias — para que el
-    usuario elija cuáles enviar a la sábana antes de generar la distribución."""
+    Maestra (Pccion y Estelares), Sábana Outlet, OBS y talla, cada uno con sus unidades y
+    referencias — para que el usuario elija cuáles enviar a la sábana antes de generar la
+    distribución."""
     return {
         "generos": _resumen_por_columna(df, "GENERO"),
         "tipos_prenda": _resumen_por_columna(df, "TIPO_DE_PRENDA"),
         "clasif_pccion": _resumen_por_columna(df, "CLASIF_PCCION"),
         "clasif_estelares": _resumen_por_columna(df, "CLASIF_ESTELARES"),
+        "sabana_outlet": _resumen_por_columna(df, "SABANA_OUTLET"),
+        "obs": _resumen_por_columna(df, "OBS"),
         "tallas": _resumen_por_columna(df, "Talla"),
     }
 
 
 def resumen_referencias_desde_df(df: pd.DataFrame) -> list:
     """Una fila por Referencia (de las que cruzaron con la Maestra) con sus unidades, SKUs,
-    género, tipo de prenda y las dos clasificaciones (constantes por Referencia, salen de la
-    Maestra), más `unidades_por_talla` (la Talla sí varía dentro de una Referencia). Con esto el
-    frontend arma la tabla de referencias a incluir y calcula en pantalla cuánto suman las que
-    vaya marcando, cruzado con su selección de género/tipo/clasificación/talla."""
+    género, tipo de prenda, las dos clasificaciones, Sábana Outlet y OBS (constantes por
+    Referencia, salen de la Maestra), más `unidades_por_talla` (la Talla sí varía dentro de una
+    Referencia). Con esto el frontend arma la tabla de referencias a incluir y calcula en
+    pantalla cuánto suman las que vaya marcando, cruzado con su selección de
+    género/tipo/clasificación/sábana outlet/obs/talla."""
     if df.empty:
         return []
     agg = df.groupby("Referencia").agg(
         unidades=(COL_DISPONIBLE, "sum"), skus=("Referencia", "size"),
         genero=("GENERO", "first"), tipo_prenda=("TIPO_DE_PRENDA", "first"),
         clasif_pccion=("CLASIF_PCCION", "first"), clasif_estelares=("CLASIF_ESTELARES", "first"),
+        sabana_outlet=("SABANA_OUTLET", "first"), obs=("OBS", "first"),
     ).reset_index().rename(columns={"Referencia": "valor"})
     agg["unidades"] = agg["unidades"].astype(int)
     agg["skus"] = agg["skus"].astype(int)
@@ -295,6 +352,8 @@ def calcular_distribucion_producto(
     referencias_seleccionadas: list = None,
     clasif_pccion_seleccionados: list = None,
     clasif_estelares_seleccionados: list = None,
+    sabana_outlet_seleccionados: list = None,
+    obs_seleccionados: list = None,
     tallas_seleccionadas: list = None,
     tolerancia_tallas_faltantes: int = None,
 ) -> dict:
@@ -310,15 +369,16 @@ def calcular_distribucion_producto(
     presupuesto — ver `_asignar_tope_total_completando_referencias`.
 
     `generos_seleccionados` / `tipos_prenda_seleccionados` / `referencias_seleccionadas` /
-    `clasif_pccion_seleccionados` / `clasif_estelares_seleccionados` / `tallas_seleccionadas`
-    (todos opcionales): si se indican, solo esos valores entran a la corrida; el resto se
-    excluye por completo (no consume los topes). `None` o lista vacía = sin filtrar por esa
-    dimensión.
+    `clasif_pccion_seleccionados` / `clasif_estelares_seleccionados` / `sabana_outlet_seleccionados`
+    / `obs_seleccionados` / `tallas_seleccionadas` (todos opcionales): si se indican, solo esos
+    valores entran a la corrida; el resto se excluye por completo (no consume los topes). `None`
+    o lista vacía = sin filtrar por esa dimensión.
 
     `tolerancia_tallas_faltantes` (opcional, puede ser 0): después de aplicar todos los topes
-    anteriores, si una Referencia quedó con más tallas en 0 que esta tolerancia (contando solo
-    las tallas que esa Referencia trae en el inventario de bodega), la Referencia completa se
-    excluye (Autorizado = 0 en todas sus tallas) — no se manda una referencia "a medias".
+    anteriores, si una Referencia quedó con más tallas en 0 que esta tolerancia (contando la
+    curva completa de tallas de su Tipo de Prenda + Género, no solo las que esa Referencia trae
+    en el inventario de bodega — ver `_aplicar_tolerancia_curva_tallas`), la Referencia completa
+    se excluye (Autorizado = 0 en todas sus tallas) — no se manda una referencia "a medias".
     `None` = sin validar curva de tallas.
 
     `sabana_anterior_content` (opcional): Excel de una Sábana de Distribución de Producto ya
@@ -362,6 +422,16 @@ def calcular_distribucion_producto(
         mask_estelares_fuera = ~df["CLASIF_ESTELARES"].isin(estelares_norm)
     else:
         mask_estelares_fuera = pd.Series(False, index=df.index)
+    if sabana_outlet_seleccionados:
+        sabana_outlet_norm = {s.strip().upper() for s in sabana_outlet_seleccionados}
+        mask_sabana_outlet_fuera = ~df["SABANA_OUTLET"].isin(sabana_outlet_norm)
+    else:
+        mask_sabana_outlet_fuera = pd.Series(False, index=df.index)
+    if obs_seleccionados:
+        obs_norm = {o.strip().upper() for o in obs_seleccionados}
+        mask_obs_fuera = ~df["OBS"].isin(obs_norm)
+    else:
+        mask_obs_fuera = pd.Series(False, index=df.index)
     if tallas_seleccionadas:
         tallas_norm = {t.strip().upper() for t in tallas_seleccionadas}
         mask_talla_fuera = ~df["Talla"].astype(str).str.strip().str.upper().isin(tallas_norm)
@@ -370,7 +440,8 @@ def calcular_distribucion_producto(
 
     mask_excluido_filtro = (
         mask_genero_fuera | mask_tipo_fuera | mask_ref_fuera
-        | mask_pccion_fuera | mask_estelares_fuera | mask_talla_fuera
+        | mask_pccion_fuera | mask_estelares_fuera | mask_sabana_outlet_fuera | mask_obs_fuera
+        | mask_talla_fuera
     )
     df_excluido_filtro = df[mask_excluido_filtro].copy()
     df = df[~mask_excluido_filtro].copy().reset_index(drop=True)
@@ -409,37 +480,25 @@ def calcular_distribucion_producto(
         df["Autorizado"] = _asignar_tope_total_completando_referencias(df, "Autorizado", int(tope_total))
     recorte_total = int((antes_total - df["Autorizado"]).sum())
 
-    # Curva de tallas: después de aplicar todos los topes anteriores, algunas tallas de una
-    # misma Referencia pueden haber quedado en 0 mientras otras sí se autorizaron. Si la cantidad
-    # de tallas en 0 supera `tolerancia_tallas_faltantes`, esa Referencia completa se excluye
-    # (no se manda "a medias") — último paso de la cascada, solo resta, nunca redistribuye lo
-    # que ya recortaron los topes anteriores.
-    df_curva_incompleta = df.iloc[0:0].copy()
-    recorte_curva_incompleta = 0
-    if tolerancia_tallas_faltantes is not None and not df.empty:
-        por_talla = df.groupby(["Referencia", "Talla"])["Autorizado"].sum().reset_index()
-        conteo = por_talla.groupby("Referencia").agg(
-            tallas_totales=("Talla", "nunique"),
-            tallas_faltantes=("Autorizado", lambda s: int((s == 0).sum())),
-        ).reset_index()
-        referencias_excluir = set(conteo.loc[conteo["tallas_faltantes"] > tolerancia_tallas_faltantes, "Referencia"])
-        mask_curva_incompleta = df["Referencia"].isin(referencias_excluir)
-        df_curva_incompleta = df[mask_curva_incompleta].copy()  # Autorizado todavía sin zanjar: lo que se iba a autorizar
-        recorte_curva_incompleta = int(df_curva_incompleta["Autorizado"].sum())
-        df.loc[mask_curva_incompleta, "Autorizado"] = 0
+    # Curva de tallas — último paso de la cascada, solo resta, nunca redistribuye lo que ya
+    # recortaron los topes anteriores (ver docstring de `_aplicar_tolerancia_curva_tallas`).
+    df, df_curva_incompleta, recorte_curva_incompleta = _aplicar_tolerancia_curva_tallas(df, tolerancia_tallas_faltantes)
+    if not df_curva_incompleta.empty:
         df_curva_incompleta["No_autorizado"] = df_curva_incompleta[COL_DISPONIBLE]
         df_curva_incompleta["Autorizado"] = 0
 
     df["No_autorizado"] = df[COL_DISPONIBLE] - df["Autorizado"]
 
     # La hoja "Distribucion" lleva Referencia+Talla+Color (el SKU, también la llave para
-    # comparar contra una sábana anterior), género/tipo de prenda/las dos clasificaciones
-    # (informativos, de la Maestra) y Unidades autorizadas.
+    # comparar contra una sábana anterior), género/tipo de prenda/las dos clasificaciones/
+    # Sábana Outlet/OBS (informativos, de la Maestra) y Unidades autorizadas.
     df_distribucion_salida = df[["Referencia", "Talla", "Color"]].copy()
     df_distribucion_salida["Genero"] = df["GENERO"]
     df_distribucion_salida["Tipo de prenda"] = df["TIPO_DE_PRENDA"]
     df_distribucion_salida["Clasif Pccion"] = df["CLASIF_PCCION"]
     df_distribucion_salida["Clasif Estelares"] = df["CLASIF_ESTELARES"]
+    df_distribucion_salida["Sabana Outlet"] = df["SABANA_OUTLET"]
+    df_distribucion_salida["OBS"] = df["OBS"]
     df_distribucion_salida["Unidades"] = df["Autorizado"]
 
     output = io.BytesIO()

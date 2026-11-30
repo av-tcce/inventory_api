@@ -12,11 +12,13 @@ import unicodedata
 
 import pandas as pd
 
-from services.sabana_shared import leer_hoja_con_encabezado_dinamico
+from services.sabana_shared import leer_hoja_con_encabezado_dinamico, resolver_nombre_hoja
 
 HOJA = "Maestra"
 COLUMNAS_BASE = ["REF", "MARCA", "GENERO", "TIPO DE PRENDA", "CLASIF PCCION", "CLASI ESTELARES"]
 COLUMNA_SABANA_OUTLET = "SABANA OUTLET"
+COLUMNA_OBS = "OBS"
+COLUMNAS_OPCIONALES = [COLUMNA_SABANA_OUTLET, COLUMNA_OBS]
 
 _cache: dict[str, dict] = {}
 
@@ -58,25 +60,49 @@ def leer_maestra_descuentos(contenido: bytes, nombre_archivo: str | None = None)
 
     engine = _engine_por_nombre(nombre_archivo)
     alertas = []
-    try:
-        # SABANA OUTLET es una columna nueva: puede no existir todavía en el archivo real. Se
-        # intenta leerla primero y, si la fila de encabezado no trae esa columna, se continúa
-        # sin ella en vez de tumbar toda la lectura de la Maestra.
-        df_raw = leer_hoja_con_encabezado_dinamico(contenido, HOJA, COLUMNAS_BASE + [COLUMNA_SABANA_OUTLET], engine=engine)
-        columnas = COLUMNAS_BASE + [COLUMNA_SABANA_OUTLET]
-    except ValueError:
-        df_raw = leer_hoja_con_encabezado_dinamico(contenido, HOJA, COLUMNAS_BASE, engine=engine)
-        columnas = COLUMNAS_BASE
-        alertas.append({
-            "tipo": "La Maestra de Descuentos no trae la columna SABANA OUTLET",
-            "detalle": "Es solo informativa; se continúa sin ella.",
-        })
+
+    # SABANA OUTLET y OBS son columnas opcionales (pueden no existir todavía en el archivo
+    # real): se intenta leer con todas, y si la fila de encabezado no trae alguna, se reintenta
+    # con menos en vez de tumbar toda la lectura de la Maestra. Como no se puede saber cuál de
+    # las opcionales falta solo con el ValueError, se prueban las 4 combinaciones posibles en
+    # orden de preferencia (todas -> falta una -> falta la otra -> ninguna).
+    # Resuelto una sola vez (no en cada intento de abajo): si el archivo no trae una hoja
+    # llamada "Maestra", se usa la primera hoja del libro — es un archivo que sube el usuario,
+    # puede traer la hoja correcta con otro nombre.
+    hoja = resolver_nombre_hoja(contenido, HOJA, engine=engine)
+
+    intentos = [
+        COLUMNAS_BASE + COLUMNAS_OPCIONALES,
+        COLUMNAS_BASE + [COLUMNA_SABANA_OUTLET],
+        COLUMNAS_BASE + [COLUMNA_OBS],
+        COLUMNAS_BASE,
+    ]
+    df_raw = None
+    columnas = None
+    error_final = None
+    for columnas_intento in intentos:
+        try:
+            df_raw = leer_hoja_con_encabezado_dinamico(contenido, hoja, columnas_intento, engine=engine)
+            columnas = columnas_intento
+            break
+        except ValueError as exc:
+            error_final = exc
+    if df_raw is None:
+        raise error_final
+
+    for columna_opcional in COLUMNAS_OPCIONALES:
+        if columna_opcional not in columnas:
+            alertas.append({
+                "tipo": f"La Maestra de Descuentos no trae la columna {columna_opcional}",
+                "detalle": "Es solo informativa; se continúa sin ella.",
+            })
 
     df = df_raw.copy()
     for col in columnas:
         df[col] = df[col].map(_normalizar_texto)
-    if COLUMNA_SABANA_OUTLET not in df.columns:
-        df[COLUMNA_SABANA_OUTLET] = "-"
+    for columna_opcional in COLUMNAS_OPCIONALES:
+        if columna_opcional not in df.columns:
+            df[columna_opcional] = "-"
     df["REF_NORM"] = df["REF"].map(_normalizar_texto)
 
     columnas_comparar = [c for c in columnas if c != "REF"]

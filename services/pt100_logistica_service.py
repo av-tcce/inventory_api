@@ -12,6 +12,8 @@ import io
 
 import pandas as pd
 
+from services.sabana_shared import resolver_nombre_hoja
+
 HOJA = "detalle de contenedores"
 
 COLUMNAS_OBLIGATORIAS = ["Referencia", "Talla", "Color", "Cantidad", "Zona", "Estado"]
@@ -24,8 +26,11 @@ def _normalizar_comparacion(valor) -> str:
 
 
 def _leer_hoja_validada(contenido: bytes) -> pd.DataFrame:
+    # Si el archivo (que sube el usuario) no trae una hoja llamada "detalle de contenedores",
+    # se usa la primera hoja del libro en su lugar.
+    hoja = resolver_nombre_hoja(contenido, HOJA)
     try:
-        df = pd.read_excel(io.BytesIO(contenido), sheet_name=HOJA, dtype=str)
+        df = pd.read_excel(io.BytesIO(contenido), sheet_name=hoja, dtype=str)
     except ValueError as exc:
         raise ValueError(
             f"El archivo de logística no tiene una hoja llamada '{HOJA}': {exc}"
@@ -35,7 +40,7 @@ def _leer_hoja_validada(contenido: bytes) -> pd.DataFrame:
     faltantes = [c for c in COLUMNAS_OBLIGATORIAS if c not in columnas_presentes]
     if faltantes:
         raise ValueError(
-            f"La hoja '{HOJA}' del archivo de logística no tiene la estructura esperada. "
+            f"La hoja '{hoja}' del archivo de logística no tiene la estructura esperada. "
             f"Faltan columnas obligatorias: {faltantes}"
         )
 

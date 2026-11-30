@@ -15,9 +15,11 @@ app.include_router(router)
 
 from routes.game import router as game_router
 from routes.agent import router as agent_router
+from routes.inicio import router as inicio_router
 
 app.include_router(game_router)
 app.include_router(agent_router)
+app.include_router(inicio_router)
 
 @app.get("/", include_in_schema=False)
 def root():

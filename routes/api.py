@@ -42,6 +42,7 @@ from services.referencias_matriculadas_service import get_referencias_matriculad
 from services.sales_report_service import get_sales_analytics
 from services.curve_service import curve_service
 from services.consulta_curvas_service import consulta_curvas_service
+from services import consulta_maestra_service
 from services.almacenes_service import almacenes_service
 from services.distribution_helper import distribution_helper
 from services.traslados_service import traslados_service
@@ -1122,6 +1123,8 @@ async def validar_inventario_bodega(
             "tipos_prenda_disponibles": dimensiones["tipos_prenda"],
             "clasif_pccion_disponibles": dimensiones["clasif_pccion"],
             "clasif_estelares_disponibles": dimensiones["clasif_estelares"],
+            "sabana_outlet_disponibles": dimensiones["sabana_outlet"],
+            "obs_disponibles": dimensiones["obs"],
             "tallas_disponibles": dimensiones["tallas"],
             "referencias_disponibles": referencias_disponibles,
         }
@@ -1147,6 +1150,8 @@ async def generate_distribucion_producto_endpoint(
     referencias_seleccionadas: str = Form("[]", description="Lista JSON de referencias a incluir. [] = todas."),
     clasif_pccion_seleccionados: str = Form("[]", description="Lista JSON de valores de CLASIF PCCION a incluir. [] = todos."),
     clasif_estelares_seleccionados: str = Form("[]", description="Lista JSON de valores de CLASI ESTELARES a incluir. [] = todos."),
+    sabana_outlet_seleccionados: str = Form("[]", description="Lista JSON de valores de SABANA OUTLET a incluir. [] = todos."),
+    obs_seleccionados: str = Form("[]", description="Lista JSON de valores de OBS a incluir. [] = todos."),
     tallas_seleccionadas: str = Form("[]", description="Lista JSON de tallas a incluir. [] = todas."),
     tolerancia_tallas_faltantes: str = Form("", description="Máximo de tallas sin autorizar que se toleran por Referencia (puede ser 0). Vacío = no validar curva de tallas."),
 ):
@@ -1168,6 +1173,8 @@ async def generate_distribucion_producto_endpoint(
         referencias_seleccionadas_list = json.loads(referencias_seleccionadas) or None
         clasif_pccion_seleccionados_list = json.loads(clasif_pccion_seleccionados) or None
         clasif_estelares_seleccionados_list = json.loads(clasif_estelares_seleccionados) or None
+        sabana_outlet_seleccionados_list = json.loads(sabana_outlet_seleccionados) or None
+        obs_seleccionados_list = json.loads(obs_seleccionados) or None
         tallas_seleccionadas_list = json.loads(tallas_seleccionadas) or None
     except json.JSONDecodeError:
         raise HTTPException(status_code=400, detail="Los parámetros de selección deben ser listas JSON válidas.")
@@ -1200,6 +1207,8 @@ async def generate_distribucion_producto_endpoint(
             referencias_seleccionadas=referencias_seleccionadas_list,
             clasif_pccion_seleccionados=clasif_pccion_seleccionados_list,
             clasif_estelares_seleccionados=clasif_estelares_seleccionados_list,
+            sabana_outlet_seleccionados=sabana_outlet_seleccionados_list,
+            obs_seleccionados=obs_seleccionados_list,
             tallas_seleccionadas=tallas_seleccionadas_list,
             tolerancia_tallas_faltantes=tolerancia_tallas_faltantes_valor,
         )
@@ -1505,6 +1514,74 @@ def update_consulta_curva(payload: ConsultaCurvaUpdate):
         return {"success": success, "message": "Registro actualizado correctamente"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/consulta-maestra/opciones-filtro", tags=["Consulta Maestra de Descuentos"])
+def opciones_filtro_consulta_maestra():
+    """Valores disponibles para armar los selectores de filtro en pantalla (lee en vivo, tarda
+    unos segundos porque recorre el archivo completo)."""
+    try:
+        return consulta_maestra_service.obtener_opciones_filtro()
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        import traceback
+        print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Error obteniendo opciones de filtro de la Maestra de Descuentos: {str(e)}")
+
+
+@router.get("/consulta-maestra/buscar", tags=["Consulta Maestra de Descuentos"])
+def buscar_consulta_maestra(
+    referencia: str = Query("", description="Texto a buscar dentro de REF (substring, sin distinguir mayúsculas). Puede ir vacío si se usan filtros."),
+    filtros: str = Query("{}", description="JSON {columna: [valores]} con los filtros seleccionados."),
+):
+    """Busca en vivo dentro de la Maestra de Descuentos Textil (ruta de red), sin que el usuario
+    tenga que subirla ni abrirla en Excel. Lee de nuevo el archivo en cada consulta: siempre
+    trae el dato más reciente guardado en la red, a costa de que cada búsqueda tarde unos
+    segundos (el archivo tiene ~340 columnas y se leen ~38 de ellas sobre todas las filas)."""
+    import json
+    try:
+        filtros_dict = json.loads(filtros) if filtros else {}
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="El parámetro 'filtros' debe ser un JSON válido.")
+    try:
+        return consulta_maestra_service.buscar(referencia=referencia, filtros=filtros_dict)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        import traceback
+        print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Error consultando la Maestra de Descuentos: {str(e)}")
+
+
+@router.get("/consulta-maestra/exportar", tags=["Consulta Maestra de Descuentos"])
+def exportar_consulta_maestra(
+    referencia: str = Query("", description="Texto a buscar dentro de REF (substring, sin distinguir mayúsculas). Puede ir vacío si se usan filtros."),
+    filtros: str = Query("{}", description="JSON {columna: [valores]} con los filtros seleccionados."),
+):
+    """Mismo resultado que /consulta-maestra/buscar, pero descargable como Excel y sin el tope
+    de filas de la pantalla."""
+    import json
+    try:
+        filtros_dict = json.loads(filtros) if filtros else {}
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="El parámetro 'filtros' debe ser un JSON válido.")
+    try:
+        output = consulta_maestra_service.exportar_excel(referencia=referencia, filtros=filtros_dict)
+        fecha_hoy = datetime.now().strftime("%d-%m-%Y")
+        headers = {'Content-Disposition': f'attachment; filename="consulta_maestra_{fecha_hoy}.xlsx"'}
+        return StreamingResponse(
+            output,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers=headers,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        import traceback
+        print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Error exportando la Maestra de Descuentos: {str(e)}")
+
 
 @router.get("/almacenes/filters", tags=["Maestra Almacenes"])
 def get_almacenes_filters():

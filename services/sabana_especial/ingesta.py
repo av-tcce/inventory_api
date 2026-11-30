@@ -171,11 +171,16 @@ def leer_fuente_b(contenido: bytes, config: dict, nombre_archivo: str | None = N
 
 
 def _nombre_hoja_insensible(contenido: bytes, hoja_esperada: str, engine: str) -> str:
+    """Si ninguna hoja se llama `hoja_esperada` (ni con otras mayúsculas/espacios), se usa la
+    primera hoja del libro en su lugar — el usuario sube este archivo, puede traer la hoja
+    correcta con otro nombre."""
     xls = pd.ExcelFile(io.BytesIO(contenido), engine=engine)
     objetivo = normalizar(hoja_esperada)
     for nombre in xls.sheet_names:
         if normalizar(nombre) == objetivo:
             return nombre
+    if xls.sheet_names:
+        return xls.sheet_names[0]
     raise ValueError(f"No se encontró una hoja llamada '{hoja_esperada}' en la Maestra de Descuentos.")
 
 

@@ -6,6 +6,8 @@ import uuid
 
 import pandas as pd
 
+from services.sabana_shared import resolver_nombre_hoja
+
 # Cache en memoria de las sesiones de validación cargadas (token -> {df, created, hash}).
 # Es un proceso único (python main.py), por eso basta con un dict en memoria; no se
 # necesita Redis ni persistencia en disco para esta validación manual de un solo usuario.
@@ -218,11 +220,15 @@ def cargar_para_validacion(excel_content: bytes) -> dict:
     Lee la hoja 'BD' generada por Consolidado Sabana MTO y arma una matriz
     Referencia x Tienda = Unidades, agrupada por SEG (segmentación), para
     revisión visual/manual de a qué tiendas va realmente cada referencia.
+
+    Si el archivo no tiene una hoja llamada 'BD', se usa la primera hoja del libro en su lugar
+    (el usuario sube este archivo, puede traer la hoja correcta con otro nombre).
     """
+    hoja = resolver_nombre_hoja(excel_content, 'BD')
     try:
         # dtype=str en TODA la hoja: evita que pandas infiera tipos numéricos y "coma"
         # los ceros a la izquierda de REFERENCIA/COLOR/COID/ID/TALLA.
-        df = pd.read_excel(io.BytesIO(excel_content), sheet_name='BD', header=0, dtype=str)
+        df = pd.read_excel(io.BytesIO(excel_content), sheet_name=hoja, header=0, dtype=str)
     except ValueError as exc:
         raise ValueError(
             "El archivo no tiene una hoja 'BD'. Debe ser el Excel generado por Consolidado Sabana MTO."

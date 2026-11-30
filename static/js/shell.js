@@ -15,6 +15,7 @@ const SHELL_SIDEBAR_STORAGE_KEY = 'mic-sidebar-expanded';
 /* Grupo del menú al que pertenece cada módulo — usado solo para el breadcrumb del encabezado.
    Es informativo (texto), no cambia a qué apunta cada botón ni cómo navega switchModule. */
 const SHELL_MODULE_GROUPS = {
+  'module-inicio': 'Inicio',
   'module-distribucion': 'Distribución',
   'module-traslados': 'Distribución',
   'module-referencias-matriculadas': 'Distribución',
@@ -51,19 +52,24 @@ function shellUpdateModuleHeader(moduleId, moduleTitle) {
   const moduleEl = document.getElementById('breadcrumb-module');
   const defaultChip = document.getElementById('breadcrumb-default-chip');
   const actions = document.getElementById('header-actions-distribucion');
-  const isDefault = moduleId === 'module-distribucion';
+  // Dos cosas distintas que antes coincidían por casualidad (Distribución de Inventario era el
+  // módulo por defecto): el chip "Módulo por defecto" depende de cuál es hoy
+  // SHELL_DEFAULT_MODULE_ID (Inicio); los botones "Lógica"/"Descargar plantilla" son propios de
+  // Distribución de Inventario sin importar si es o no el default.
+  const esElDefault = moduleId === SHELL_DEFAULT_MODULE_ID;
+  const esDistribucion = moduleId === 'module-distribucion';
 
   if (groupEl) groupEl.textContent = SHELL_MODULE_GROUPS[moduleId] || 'Módulos';
   if (moduleEl) moduleEl.textContent = moduleTitle || '';
-  if (defaultChip) defaultChip.style.display = isDefault ? 'inline-flex' : 'none';
-  if (actions) actions.style.display = isDefault ? 'flex' : 'none';
+  if (defaultChip) defaultChip.style.display = esElDefault ? 'inline-flex' : 'none';
+  if (actions) actions.style.display = esDistribucion ? 'flex' : 'none';
 }
 
 /* ── Módulo activo reflejado en la URL (#slug) ──
    El slug sale directo del data-target de cada botón (quitando el prefijo "module-"): no hay
    una segunda lista de slugs que mantener sincronizada con el menú/buscador. */
 
-const SHELL_DEFAULT_MODULE_ID = 'module-distribucion';
+const SHELL_DEFAULT_MODULE_ID = 'module-inicio';
 const SHELL_LAST_MODULE_STORAGE_KEY = 'ultimoModulo';
 
 function shellSlugForModuleId(moduleId) {

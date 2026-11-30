@@ -21,6 +21,30 @@ GENEROS_DISPONIBLES = [
 ]
 
 
+def resolver_nombre_hoja(fuente, sheet_name: str, engine: str = None) -> str:
+    """Si `sheet_name` no existe en el archivo, devuelve la primera hoja del libro en su lugar —
+    para archivos que sube el usuario, donde puede traer la hoja correcta con otro nombre (p.
+    ej. "Hoja1" en vez de "Sheet1"). `fuente` debe ser bytes/BytesIO o una ruta; si es un
+    BytesIO, el cursor queda al inicio al salir, listo para un `pd.read_excel` posterior.
+
+    NO usar con archivos de ruta de red/fijos (ahí una hoja con nombre distinto sí es un
+    problema real a reportar, no un archivo con nombres de hoja distintos)."""
+    if isinstance(fuente, bytes):
+        fuente = io.BytesIO(fuente)
+    try:
+        nombres = pd.ExcelFile(fuente, engine=engine).sheet_names
+    except Exception:
+        # Si ni se puede listar las hojas, se deja `sheet_name` igual: el `pd.read_excel`
+        # posterior va a fallar con su propio error, más claro que uno de acá.
+        nombres = None
+    finally:
+        if isinstance(fuente, io.BytesIO):
+            fuente.seek(0)
+    if not nombres or sheet_name in nombres:
+        return sheet_name
+    return nombres[0]
+
+
 def normalizar_texto_series(series: pd.Series) -> pd.Series:
     """Normaliza una serie de texto para cruces: string, sin espacios y en mayúsculas."""
     return series.astype(str).str.strip().str.upper()
@@ -33,7 +57,7 @@ def _normalizar_genero_clave(valor) -> str:
     return texto.strip().upper()
 
 
-def leer_hoja_con_encabezado_dinamico(fuente, sheet_name: str, columnas: list[str], engine: str = None, filas_busqueda: int = 15) -> pd.DataFrame:
+def leer_hoja_con_encabezado_dinamico(fuente, sheet_name: str, columnas: list[str], engine: str = None, filas_busqueda: int = 15, usar_primera_hoja_si_falta: bool = False) -> pd.DataFrame:
     """
     Lee una hoja buscando dinámicamente la fila que contiene TODAS las columnas indicadas, en vez
     de asumir un número de fila fijo. Sirve tanto para un archivo en una ruta de red (Outlet) como
@@ -41,9 +65,17 @@ def leer_hoja_con_encabezado_dinamico(fuente, sheet_name: str, columnas: list[st
     Si alguien inserta o quita una fila arriba del encabezado (por ejemplo una fila de campaña
     promocional), un `header=N` fijo deja de coincidir y pandas falla con
     "Usecols do not match columns"; esto evita que ese desfase rompa el módulo.
+
+    `usar_primera_hoja_si_falta`: si `sheet_name` no existe en el archivo, usa la primera hoja
+    del libro en su lugar (ver `resolver_nombre_hoja`). Solo para archivos que sube el usuario
+    (puede nombrar la hoja distinto); el archivo de ruta de red de Outlet NO debe activarlo, ahí
+    una hoja con nombre distinto sí es un problema real a reportar.
     """
     if isinstance(fuente, bytes):
         fuente = io.BytesIO(fuente)
+
+    if usar_primera_hoja_si_falta:
+        sheet_name = resolver_nombre_hoja(fuente, sheet_name, engine=engine)
 
     try:
         df_raw = pd.read_excel(fuente, sheet_name=sheet_name, header=None, nrows=filas_busqueda, engine=engine)
@@ -296,8 +328,21 @@ def asignar_sabana_por_cascada(df: pd.DataFrame, grupo_bucket: list[str], tope_c
         # unidades de una misma referencia+talla+color en esta corrida. Solo actúa cuando el
         # cálculo natural superaría el tope; el remanente queda en 'Disponible' para que otra
         # tienda elegible de la misma talla lo pueda tomar más adelante.
+        #
+        # El origen puede traer varias filas duplicadas para el mismo ID+Referencia+Talla+Color
+        # (mismo SKU repetido para la misma tienda); `sabana_final_tid` es un valor POR FILA, así
+        # que un `np.minimum` simple aquí topa cada fila por separado y dos filas duplicadas
+        # podían dejar pasar 2x el tope a la misma tienda. Se acumula por (tienda + SKU), igual
+        # que ya se hace arriba por SKU (AcumuladoNec), por género+tienda (AcumuladoGenero) y por
+        # tienda (AcumuladoTech), para topar el TOTAL de esa combinación, no cada fila.
         if tope_concentracion_sku is not None:
-            sabana_final_tid = np.minimum(sabana_final_tid, tope_concentracion_sku)
+            df['_CandidatoTopeSku'] = sabana_final_tid
+            df['AcumuladoTopeSku'] = df.groupby([col_id] + cols_sku)['_CandidatoTopeSku'].cumsum()
+            sabana_final_tid = np.where(
+                df['AcumuladoTopeSku'] <= tope_concentracion_sku,
+                sabana_final_tid,
+                np.maximum(tope_concentracion_sku - (df['AcumuladoTopeSku'] - df['_CandidatoTopeSku']), 0),
+            )
 
         df[col_salida] = np.where(df[col_id] == tid, sabana_final_tid, df[col_salida])
 

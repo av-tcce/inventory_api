@@ -103,12 +103,21 @@ def test_preserva_referencia_alfanumerica_y_ceros_a_la_izquierda_en_color():
     assert df_sku["Talla"].iloc[0] == "U"  # talla única: SKU normal, no se descarta
 
 
-def test_rechaza_archivo_sin_la_hoja_esperada():
+def test_usa_la_primera_hoja_si_no_se_llama_detalle_de_contenedores():
+    # El archivo lo sube el usuario: si la única hoja no se llama "detalle de contenedores" se
+    # usa igual (primera hoja del libro) en vez de rechazar el archivo de una.
+    filas = [("U1", "C1", "B1", "D1", "4", "R1", "M", "007", "AZUL", "PT100", "Z1", "Disponible", "", "")]
+    excel = _crear_excel(filas, sheet_name="otra hoja")
+    resultado = leer_archivo_logistica(excel, zonas_seleccionadas=["PT100"])
+    assert resultado["df_sku"]["Referencia"].iloc[0] == "R1"
+
+
+def test_rechaza_archivo_cuya_primera_hoja_no_tiene_las_columnas_esperadas():
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         pd.DataFrame({"x": [1]}).to_excel(writer, sheet_name="otra hoja", index=False)
     output.seek(0)
-    with pytest.raises(ValueError, match="detalle de contenedores"):
+    with pytest.raises(ValueError, match="Faltan columnas obligatorias"):
         leer_archivo_logistica(output.getvalue())
 
 

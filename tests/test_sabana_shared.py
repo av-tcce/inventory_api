@@ -1,3 +1,4 @@
+import io
 import sys
 from pathlib import Path
 
@@ -12,7 +13,36 @@ from services.sabana_shared import (
     aplicar_compatibilidad_genero,
     calcular_cupo_genero,
     asignar_sabana_por_cascada,
+    resolver_nombre_hoja,
 )
+
+
+def _xlsx_bytes(nombres_hoja: list[str]) -> bytes:
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        for nombre in nombres_hoja:
+            pd.DataFrame({"A": [1]}).to_excel(writer, sheet_name=nombre, index=False)
+    buf.seek(0)
+    return buf.read()
+
+
+def test_resolver_nombre_hoja_devuelve_el_mismo_si_existe():
+    contenido = _xlsx_bytes(["Portafolio", "Otra"])
+    assert resolver_nombre_hoja(contenido, "Portafolio") == "Portafolio"
+
+
+def test_resolver_nombre_hoja_usa_la_primera_si_no_existe():
+    contenido = _xlsx_bytes(["Hoja1", "Hoja2"])
+    assert resolver_nombre_hoja(contenido, "Portafolio") == "Hoja1"
+
+
+def test_resolver_nombre_hoja_con_engine_calamine():
+    contenido = _xlsx_bytes(["Hoja1"])
+    assert resolver_nombre_hoja(contenido, "Portafolio", engine="calamine") == "Hoja1"
+
+
+def test_resolver_nombre_hoja_contenido_invalido_devuelve_el_pedido():
+    assert resolver_nombre_hoja(b"no es un excel valido", "Portafolio") == "Portafolio"
 
 
 def test_normalizar_texto_series():
@@ -160,6 +190,32 @@ def test_asignar_sabana_por_cascada_respeta_tope_concentracion_sku():
         df, grupo_bucket=["ID", "GENERO", "TIPO_DE_PRENDA", "Talla"], tope_concentracion_sku=50,
     )
     assert resultado["SabanaFinal"].iloc[0] == 50
+
+
+def test_asignar_sabana_por_cascada_tope_sku_se_acumula_con_filas_duplicadas():
+    # Mismo SKU (ID+Referencia+Talla+Color) repetido 2 veces para la MISMA tienda (el origen
+    # puede traer duplicados). El tope de 6 debe aplicarse al TOTAL de la tienda para ese SKU,
+    # no a cada fila por separado (eso dejaría pasar hasta 12).
+    df = pd.DataFrame({
+        "ID": ["T1", "T1"],
+        "GENERO": ["MUJER", "MUJER"],
+        "TIPO_DE_PRENDA": ["CAMISA", "CAMISA"],
+        "Talla": ["M", "M"],
+        "Referencia": ["R1", "R1"],
+        "Color": ["AZ", "AZ"],
+        "Disponible": [500, 500],
+        "NECESIDAD": [500.0, 500.0],
+        "UNIDADES": [0, 0],
+        "Colchon": [500, 500],
+        "Requerido": [500.0, 500.0],
+        "PesoVenta": [0.0, 0.0],
+        "CupoGenero": [500, 500],
+        "SABANA": [500, 500],
+    })
+    resultado = asignar_sabana_por_cascada(
+        df, grupo_bucket=["ID", "GENERO", "TIPO_DE_PRENDA", "Talla"], tope_concentracion_sku=6,
+    )
+    assert resultado["SabanaFinal"].sum() == 6
 
 
 def test_asignar_sabana_por_cascada_sin_requerido_usa_necesidad_directa():

@@ -5,6 +5,7 @@ import io
 import warnings
 from datetime import datetime
 from config import settings
+from services.sabana_shared import resolver_nombre_hoja
 
 warnings.filterwarnings("ignore")
 
@@ -79,8 +80,10 @@ def generate_unit_request(
     })
     df_alm = pd.concat([df_alm, nuevo_registro], ignore_index=True)
 
-    # 2. Cargar Excels
-    df2 = pd.read_excel(io.BytesIO(solicitud_content), sheet_name='DETALLE', header=0, dtype={'CDCDGO': str, 'CDTLLA': str})
+    # 2. Cargar Excels (si el archivo subido no trae una hoja llamada 'DETALLE', se usa la
+    # primera hoja del libro en su lugar)
+    hoja_detalle = resolver_nombre_hoja(solicitud_content, 'DETALLE')
+    df2 = pd.read_excel(io.BytesIO(solicitud_content), sheet_name=hoja_detalle, header=0, dtype={'CDCDGO': str, 'CDTLLA': str})
     
     # Asegurarse de que existe la columna MUEBLE (si no existe, crearla con valor por defecto)
     if 'MUEBLE' not in df2.columns:

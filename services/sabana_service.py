@@ -4,6 +4,7 @@ import pyodbc
 import io
 import warnings
 from config import settings
+from services.sabana_shared import resolver_nombre_hoja
 
 warnings.filterwarnings("ignore")
 
@@ -46,8 +47,10 @@ def generate_sabana_mto(portafolio_content: bytes, sabana_ant_content: bytes,
     Genera el consolidado en cascada: Sabana Anterior > Extra 1 > Extra 2.
     """
     
-    # 1. Cargar Portafolio
-    df_portafolio = pd.read_excel(io.BytesIO(portafolio_content), sheet_name='Portafolio', header=0, engine='calamine')
+    # 1. Cargar Portafolio (si el archivo no trae una hoja llamada 'Portafolio', se usa la
+    # primera hoja del libro: el usuario sube este archivo, puede nombrar la hoja distinto).
+    hoja_portafolio = resolver_nombre_hoja(portafolio_content, 'Portafolio', engine='calamine')
+    df_portafolio = pd.read_excel(io.BytesIO(portafolio_content), sheet_name=hoja_portafolio, header=0, engine='calamine')
     df_portafolio.columns = [str(c).strip() for c in df_portafolio.columns]
     
     col_map_port = {
